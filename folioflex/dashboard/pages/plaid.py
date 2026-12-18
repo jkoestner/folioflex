@@ -11,7 +11,6 @@ from flask_login import current_user
 
 from folioflex.budget import budget, models
 from folioflex.dashboard.components import dash_formats
-from folioflex.dashboard.utils import dashboard_helper
 from folioflex.integrations import plaid
 from folioflex.utils import custom_logger
 
@@ -45,8 +44,6 @@ def layout():
                 storage_type="session",
             ),
             dcc.Store(id="plaid-token", storage_type="memory"),
-            # Hidden defaults needed for callbacks
-            *dashboard_helper.get_defaults(),
             html.Div(id="plaid-handler-div"),
             # Header
             html.H2("Plaid", className="text-center my-4"),

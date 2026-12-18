@@ -12,7 +12,6 @@ from flask_login import current_user
 
 from folioflex.budget import budget
 from folioflex.dashboard.components import dash_formats
-from folioflex.dashboard.utils import dashboard_helper
 from folioflex.integrations.plaid import database
 from folioflex.portfolio import assets, loans
 from folioflex.utils import custom_logger
@@ -39,8 +38,6 @@ def layout():
 
     return dbc.Container(
         [
-            # Hidden defaults needed for callbacks
-            *dashboard_helper.get_defaults(),
             # Header
             html.H2("Budget Dashboard", className="text-center my-4"),
             # Input Controls Card

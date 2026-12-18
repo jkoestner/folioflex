@@ -47,6 +47,21 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
+class SharedData:
+    """
+    Data shared between portfolios to avoid repeated reads and downloads.
+
+    The Manager creates one so its portfolios read the transaction file once and
+    download the price history of each ticker once.
+
+    """
+
+    def __init__(self) -> None:
+        self.transaction_files: Dict[tuple, pd.DataFrame] = {}
+        self.price_history: Optional[pd.DataFrame] = None
+        self.price_min_year: Optional[int] = None
+
+
 class Portfolio:
     """
     A Portfolio class used to provide analysis of a portfolio.
@@ -67,6 +82,8 @@ class Portfolio:
         the location of the config file
     portfolio : str
         the name of the portfolio to analyze
+    shared_data : SharedData (optional)
+        data shared with other portfolios, such as by the Manager
 
     """
 
@@ -74,8 +91,10 @@ class Portfolio:
         self,
         config_path: str,
         portfolio: str,
+        shared_data: Optional[SharedData] = None,
     ) -> None:
         """Initialize the Portfolio class."""
+        self._shared = shared_data
         config_dict = config_helper.get_config_options(
             config_path, "investments", portfolio
         )
@@ -324,25 +343,7 @@ class Portfolio:
         if password is None:
             password = ""
 
-        try:
-            if username and password:
-                logger.info("using username and password")
-                response = requests.get(self.file, auth=(username, password))
-                if response.status_code == 200:
-                    data = StringIO(response.text)
-                    transactions = pd.read_csv(data, parse_dates=["date"])
-                else:
-                    raise ValueError(f"Failed to retrieve file: {response.status_code}")
-            elif self.file.endswith(".csv"):
-                transactions = pd.read_csv(self.file, parse_dates=["date"])
-            elif self.file.endswith(".xlsx"):
-                transactions = pd.read_excel(self.file, engine="openpyxl")
-            else:
-                raise ValueError(f"Unsupported file format for {self.file}")
-        except FileNotFoundError as err:
-            raise FileNotFoundError(f"File not found at {self.file}") from err
-        except Exception as err:
-            raise ValueError(f"Error loading file: {err}") from err
+        transactions = self._read_transaction_file(username, password)
 
         logger.info(f"there are {len(transactions)} transactions in file")
 
@@ -390,6 +391,52 @@ class Portfolio:
             f"after filtering and grouping there are {len(transactions)} transactions "
             "in file"
         )
+
+        return transactions
+
+    def _read_transaction_file(self, username: str, password: str) -> pd.DataFrame:
+        """
+        Read the raw transaction file, reusing the shared copy if available.
+
+        Parameters
+        ----------
+        username : str
+            username for downloading transactions
+        password : str
+            password for downloading transactions
+
+        Returns
+        -------
+        transactions : DataFrame
+            the unfiltered transactions in the file
+
+        """
+        key = (self.file, username)
+        if self._shared is not None and key in self._shared.transaction_files:
+            return self._shared.transaction_files[key].copy()
+
+        try:
+            if username and password:
+                logger.info("using username and password")
+                response = requests.get(self.file, auth=(username, password))
+                if response.status_code == 200:
+                    data = StringIO(response.text)
+                    transactions = pd.read_csv(data, parse_dates=["date"])
+                else:
+                    raise ValueError(f"Failed to retrieve file: {response.status_code}")
+            elif self.file.endswith(".csv"):
+                transactions = pd.read_csv(self.file, parse_dates=["date"])
+            elif self.file.endswith(".xlsx"):
+                transactions = pd.read_excel(self.file, engine="openpyxl")
+            else:
+                raise ValueError(f"Unsupported file format for {self.file}")
+        except FileNotFoundError as err:
+            raise FileNotFoundError(f"File not found at {self.file}") from err
+        except Exception as err:
+            raise ValueError(f"Error loading file: {err}") from err
+
+        if self._shared is not None:
+            self._shared.transaction_files[key] = transactions.copy()
 
         return transactions
 
@@ -753,8 +800,7 @@ class Portfolio:
         if self.benchmarks:
             logger.info(f"Adding {self.benchmarks} as a benchmark")
 
-        wrapper = Yahoo()
-        price_history = wrapper.stock_history(tickers=tickers, min_year=self._min_year)
+        price_history = self._stock_history(tickers=tickers)
 
         # adding fund price history
         transactions = self.transactions
@@ -838,6 +884,62 @@ class Portfolio:
                 )
 
         return price_history
+
+    def _stock_history(self, tickers: List[str]) -> pd.DataFrame:
+        """
+        Get the stock history of tickers, reusing the shared downloads if available.
+
+        Only tickers not already downloaded are requested. The result keeps the
+        dates any of the tickers traded on, the same as a download of only them.
+
+        Parameters
+        ----------
+        tickers : list
+            symbols to get the history for
+
+        Returns
+        -------
+        price_history : DataFrame
+            the stock history
+               - ticker
+               - date
+               - last price
+               - stock splits
+
+        """
+        wrapper = Yahoo()
+        if self._shared is None:
+            return wrapper.stock_history(tickers=tickers, min_year=self._min_year)
+
+        shared = self._shared
+        if shared.price_history is None or self._min_year < shared.price_min_year:
+            shared.price_history = wrapper.stock_history(
+                tickers=tickers, min_year=self._min_year
+            )
+            shared.price_min_year = self._min_year
+        else:
+            cached_tickers = set(shared.price_history["ticker"])
+            missing = [tick for tick in tickers if tick not in cached_tickers]
+            if missing:
+                logger.info(f"Downloading price history for {missing}")
+                missing_history = wrapper.stock_history(
+                    tickers=missing, min_year=shared.price_min_year
+                )
+                shared.price_history = pd.concat(
+                    [shared.price_history, missing_history], ignore_index=True
+                )
+            else:
+                logger.info("Using shared price history")
+
+        price_history = shared.price_history
+        price_history = price_history[
+            price_history["ticker"].isin(tickers)
+            & (price_history["date"] >= datetime.datetime(self._min_year, 1, 1))
+        ]
+        traded_dates = price_history.loc[price_history["last_price"].notna(), "date"]
+        price_history = price_history[price_history["date"].isin(traded_dates)]
+
+        return price_history.reset_index(drop=True)
 
     def _add_price_history(
         self,
@@ -1778,9 +1880,11 @@ class Portfolio:
                 lookback_df[variable] = (
                     lookback_df.groupby("ticker")[variable]
                     .transform(
-                        lambda x: np.nan
-                        if x.dropna().empty
-                        else x - x.loc[x.last_valid_index()]
+                        lambda x: (
+                            np.nan
+                            if x.dropna().empty
+                            else x - x.loc[x.last_valid_index()]
+                        )
                     )
                     .fillna(0)
                 )
@@ -1814,8 +1918,12 @@ class Manager:
             ).keys()
             portfolios = [item for item in sections if item != "static"]
 
+        # portfolios share the transaction file and price downloads
+        shared_data = SharedData()
+        self.portfolio_names = list(portfolios)
         self.portfolios = [
-            Portfolio(config_path=config_path, portfolio=item) for item in portfolios
+            Portfolio(config_path=config_path, portfolio=item, shared_data=shared_data)
+            for item in portfolios
         ]
 
     def get_summary(
@@ -1856,7 +1964,10 @@ class Manager:
         )
 
         for i, lookback in enumerate(lookbacks):
-            converted_lookback = convert_lookback(lookback)
+            # None means the full history
+            converted_lookback = (
+                None if lookback is None else convert_lookback(lookback)
+            )
             pfs = []
             # getting summary of each portfolio
             for portfolio in self.portfolios:

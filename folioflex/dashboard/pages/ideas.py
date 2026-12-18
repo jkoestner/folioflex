@@ -7,7 +7,6 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import Input, Output, State, callback, dash_table, dcc, html
 
-from folioflex.dashboard.utils import dashboard_helper
 from folioflex.portfolio import wrappers
 from folioflex.utils import custom_logger
 
@@ -27,8 +26,6 @@ def layout():
     """Ideas layout."""
     return dbc.Container(
         [
-            # adding variables needed that are used in callbacks.
-            *dashboard_helper.get_defaults(),
             html.H2("Investment Ideas Dashboard", className="text-center my-4"),
             # ---------------------------------------------------------------
             dbc.Card(

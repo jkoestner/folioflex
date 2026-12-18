@@ -22,7 +22,12 @@ logger = custom_logger.setup_logging(__name__)
 server = Flask(__name__)
 
 # login parameters
-restricted_page = {"/budget": True, "/personal": True, "/plaid": True}
+restricted_page = {
+    "/budget": True,
+    "/portfolio": True,
+    "/personal": True,
+    "/plaid": True,
+}
 VALID_USERNAME_PASSWORDS = config_helper.USERNAME_PASSWORDS
 
 # login information

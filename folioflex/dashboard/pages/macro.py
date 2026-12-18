@@ -58,8 +58,6 @@ def layout():
                 justify="center",
             ),
             html.Div(id="content-container"),
-            # adding variables needed that are used in callbacks.
-            *dashboard_helper.get_defaults(),
         ],
         fluid=True,
     )

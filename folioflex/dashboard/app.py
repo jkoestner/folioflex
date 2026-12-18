@@ -144,42 +144,6 @@ app.layout = dmc.MantineProvider(
 )
 
 
-#  __        _____  ____  _  _______ ____
-#  \ \      / / _ \|  _ \| |/ / ____|  _ \
-#   \ \ /\ / / | | | |_) | ' /|  _| | |_) |
-#    \ V  V /| |_| |  _ <| . \| |___|  _ <
-#     \_/\_/  \___/|_| \_\_|\_\_____|_| \_\
-
-
-@callback(
-    Output("interval-component", "interval"),
-    [
-        Input("personal-task-status", "children"),
-        Input("personal-task-id", "children"),
-        Input("manager-task-status", "children"),
-        Input("manager-task-id", "children"),
-    ],
-)
-def toggle_interval_speed(
-    personal_task_status,
-    personal_task_id,
-    manager_task_status,
-    manager_task_id,
-):
-    """
-    Triggered by changes in task-id and task-status divs.
-
-    It switches the page refresh interval to fast (1 sec) if a task is running,
-    or slow (24 hours) if a task is pending or complete.
-    """
-    if (
-        personal_task_id != "none" and personal_task_status in ["waiting", "PENDING"]
-    ) or (manager_task_id != "none" and manager_task_status in ["waiting", "PENDING"]):
-        return 1000
-    else:
-        return 24 * 60 * 60 * 1000
-
-
 #    ____      _ _ _                _
 #   / ___|__ _| | | |__   __ _  ___| | _____
 #  | |   / _` | | | '_ \ / _` |/ __| |/ / __|
