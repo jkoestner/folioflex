@@ -22,11 +22,6 @@ def get_defaults():
     # These are needed so that the variable can be none. With some work
     # this could probably be removed and put in individual pages.
     defaults = (
-        html.Div(id="task-status", children="none", style={"display": "none"}),
-        html.Div(id="refresh_text", children="none", style={"display": "none"}),
-        html.Div(id="task-id", children="none", style={"display": "none"}),
-        html.Div(id="sector-status", children="none", style={"display": "none"}),
-        html.Div(id="yf-data", children="none", style={"display": "none"}),
         html.Div(id="personal-task-status", children="none", style={"display": "none"}),
         html.Div(id="personal-task-id", children="none", style={"display": "none"}),
         html.Div(id="personal-status", children="none", style={"display": "none"}),

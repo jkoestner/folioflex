@@ -154,8 +154,6 @@ app.layout = dmc.MantineProvider(
 @callback(
     Output("interval-component", "interval"),
     [
-        Input("task-status", "children"),
-        Input("task-id", "children"),
         Input("personal-task-status", "children"),
         Input("personal-task-id", "children"),
         Input("manager-task-status", "children"),
@@ -163,8 +161,6 @@ app.layout = dmc.MantineProvider(
     ],
 )
 def toggle_interval_speed(
-    task_status,
-    task_id,
     personal_task_status,
     personal_task_id,
     manager_task_status,
@@ -177,13 +173,8 @@ def toggle_interval_speed(
     or slow (24 hours) if a task is pending or complete.
     """
     if (
-        (task_id != "none" and task_status in ["waiting", "PENDING"])
-        or (
-            personal_task_id != "none"
-            and personal_task_status in ["waiting", "PENDING"]
-        )
-        or (manager_task_id != "none" and manager_task_status in ["waiting", "PENDING"])
-    ):
+        personal_task_id != "none" and personal_task_status in ["waiting", "PENDING"]
+    ) or (manager_task_id != "none" and manager_task_status in ["waiting", "PENDING"]):
         return 1000
     else:
         return 24 * 60 * 60 * 1000

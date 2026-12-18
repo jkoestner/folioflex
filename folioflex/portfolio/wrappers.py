@@ -508,7 +508,7 @@ class Yahoo:
             provides news articles on ticker
 
         """
-        news = yf.Search("GNW", news_count=5).news
+        news = yf.Search(ticker, news_count=5).news
         news = pd.DataFrame(
             [
                 {

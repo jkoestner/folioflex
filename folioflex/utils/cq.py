@@ -19,12 +19,9 @@ on localhost:5555:
    celery -A folioflex.utils.cq flower
 """
 
-from datetime import datetime
 
-import yfinance as yf
 from celery import Celery
 
-from folioflex.dashboard.components import layouts
 from folioflex.portfolio import portfolio
 from folioflex.utils import config_helper
 
@@ -37,30 +34,6 @@ celery_app = Celery(
     accept_content=["json"],
     result_expires=3600,
 )
-
-
-@celery_app.task
-def sector_query(start="2023-01-01"):
-    """
-    Provide the sector historical stock prices.
-
-    Parameters
-    ----------
-    start : date
-       start date of series
-
-    Returns
-    -------
-    cq_sector_close : json
-       provides the list of prices for historical prices
-
-    """
-    sector_close = yf.download(
-        layouts.list_sector, start=start, end=datetime(2100, 1, 1)
-    )
-    cq_sector_close = sector_close["Close"].to_json()
-
-    return cq_sector_close
 
 
 @celery_app.task

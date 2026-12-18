@@ -12,20 +12,6 @@ USexchanges = [
     "New York Stock Exchange",
 ]  # ,'US OTC', 'NYSE American' 'NASDAQ', 'New York Stock Exchange'
 
-list_sector = [
-    "XLV",
-    "XLK",
-    "XLY",
-    "XLP",
-    "XLB",
-    "XLI",
-    "IYT",
-    "RWR",
-    "XLF",
-    "XLU",
-    "SPY",
-]
-
 # set up columns
 
 quote_col = [
