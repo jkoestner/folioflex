@@ -148,7 +148,7 @@ def get_asset_df(
     if user:
         user_assets = config_helper.get_config_options(
             config_path, "assets", "users"
-        ).get(user, None)
+        ).get(user) or []
         asset_df = asset_df[asset_df["asset"].isin(user_assets)]
 
     # add in the checking account

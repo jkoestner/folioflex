@@ -99,7 +99,7 @@ def get_loan_df(
     if user:
         user_loans = config_helper.get_config_options(
             config_path, "loans", "users"
-        ).get(user, None)
+        ).get(user) or []
         loan_df = loan_df[loan_df["loan"].isin([*user_loans, "credit card"])]
 
     # sort and total
@@ -333,16 +333,18 @@ def get_credit_card_value(engine: "Engine", user: Optional[str] = None) -> float
         left_on="item_id",
         right_on="id",
         how="left",
-        suffixes=[None, "_tmp"],
+        suffixes=[None, "_item"],
     )
+    account_df.drop(columns=["id_item"], inplace=True)
     account_df = pd.merge(
         account_df,
         user_df[["id", "username"]],
         left_on="user_id",
         right_on="id",
         how="left",
-        suffixes=[None, "_tmp"],
+        suffixes=[None, "_user"],
     )
+    account_df.drop(columns=["id_user"], inplace=True)
     if user is not None:
         account_df = account_df[account_df["username"] == user]
     account_df = account_df[account_df["subtype"] == "credit card"]
