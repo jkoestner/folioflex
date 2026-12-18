@@ -239,6 +239,58 @@ def get_payment_amount(
     return payment_amount
 
 
+def get_interest_rate(
+    current_loan: float,
+    payments_left: float,
+    payment_amount: float,
+    tolerance: float = 1e-10,
+) -> Union[float, None]:
+    """
+    Get the interest rate per payment period that pays off a loan.
+
+    Solves the payment formula for the rate with bisection, as it has no closed
+    form solution.
+
+    Parameters
+    ----------
+    current_loan : float
+        The current loan amount.
+    payments_left : float
+        The number of payments left.
+    payment_amount : float
+        The payment amount.
+    tolerance : float, optional
+        The precision of the rate.
+
+    Returns
+    -------
+    interest_rate : float
+        The interest rate per payment period, e.g. 0.005 for 6% a year paid
+        monthly. None if the payments don't cover the loan.
+
+    References
+    ----------
+    - https://brownmath.com/bsci/loan.htm
+
+    """
+    if payment_amount * payments_left < current_loan:
+        logger.error("The payments don't cover the loan, so there is no rate.")
+        return None
+    if math.isclose(payment_amount * payments_left, current_loan):
+        return 0.0
+
+    low, high = 0.0, 1.0
+    while high - low > tolerance:
+        rate = (low + high) / 2
+        payment = get_payment_amount(current_loan, payments_left, rate)
+        if payment is None or payment > payment_amount:
+            high = rate
+        else:
+            low = rate
+
+    return (low + high) / 2
+
+
 def get_interest(
     current_loan: float,
     payments_left: float,

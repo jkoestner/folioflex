@@ -1,9 +1,6 @@
 """Sector dashboard."""
 
-import threading
-import time
 import warnings
-from typing import Callable
 
 import dash
 import dash_bootstrap_components as dbc
@@ -13,6 +10,7 @@ import plotly.graph_objs as go
 import yfinance as yf
 from dash import Input, Output, callback, ctx, dcc, html
 
+from folioflex.dashboard.utils import cache
 from folioflex.portfolio import heatmap
 from folioflex.utils import custom_logger
 
@@ -66,21 +64,6 @@ BENCHMARK_COLOR = "#212529"
 #  | |__| (_| | (__| | | |  __/
 #   \____\__,_|\___|_| |_|\___|
 
-_cache: dict[str, tuple[float, object]] = {}
-_cache_lock = threading.Lock()
-
-
-def _cached(key: str, ttl: float, fetch: Callable[[], object], refresh: bool = False):
-    """Return a cached value, fetching it when missing, expired, or refreshed."""
-    with _cache_lock:
-        hit = _cache.get(key)
-    if hit and not refresh and time.monotonic() - hit[0] < ttl:
-        return hit[1]
-    value = fetch()
-    with _cache_lock:
-        _cache[key] = (time.monotonic(), value)
-    return value
-
 
 def _fetch_prices() -> pd.DataFrame:
     """Fetch 5 years of daily closes for the sectors and benchmark."""
@@ -96,12 +79,16 @@ def _fetch_prices() -> pd.DataFrame:
 
 def get_sector_prices(refresh: bool = False) -> pd.DataFrame:
     """Get the sector prices, cached for PRICES_TTL seconds."""
-    return _cached("sector_prices", PRICES_TTL, _fetch_prices, refresh=refresh)
+    return cache.cached(
+        ("sectors", "prices"), PRICES_TTL, _fetch_prices, refresh=refresh
+    )
 
 
 def get_market_heatmap(refresh: bool = False) -> go.Figure:
     """Get the market heatmap, cached for HEATMAP_TTL seconds."""
-    return _cached("heatmap", HEATMAP_TTL, heatmap.get_heatmap, refresh=refresh)
+    return cache.cached(
+        ("sectors", "heatmap"), HEATMAP_TTL, heatmap.get_heatmap, refresh=refresh
+    )
 
 
 #   _____ _

@@ -5,7 +5,6 @@ import time
 from typing import Callable, Optional
 
 import dash
-import dash_ag_grid as dag
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 import numpy as np
@@ -14,6 +13,7 @@ import plotly.graph_objs as go
 from dash import Input, Output, callback, ctx, dcc, html
 from flask_login import current_user
 
+from folioflex.dashboard.components import ui
 from folioflex.portfolio import portfolio as pf
 from folioflex.utils import custom_logger
 
@@ -43,10 +43,10 @@ GRAPH_TYPES = {
     "cost": "Cost basis",
 }
 
-POSITIVE_COLOR = "#2e7d32"
-NEGATIVE_COLOR = "#c62828"
-PORTFOLIO_COLOR = "#1f77b4"
-BENCHMARK_COLOR = "#212529"
+POSITIVE_COLOR = ui.POSITIVE_COLOR
+NEGATIVE_COLOR = ui.NEGATIVE_COLOR
+PORTFOLIO_COLOR = ui.PRIMARY_COLOR
+BENCHMARK_COLOR = ui.DARK_COLOR
 
 #    ____           _
 #   / ___|__ _  ___| |__   ___
@@ -351,115 +351,43 @@ def create_trend_figure(views: dict, graph_type: str) -> go.Figure:
 #    |_|\__,_|_.__/|_|\___||___/
 
 
-def _money(field: str, header: str, decimals: int = 0, signed: bool = False) -> dict:
-    """Column definition for a dollar value."""
-    sign = "+" if signed else ""
-    col = {
-        "field": field,
-        "headerName": header,
-        "type": "rightAligned",
-        "valueFormatter": {
-            "function": f"d3.format('{sign}$,.{decimals}f')(params.value)"
-        },
-    }
-    if signed:
-        col["cellStyle"] = _sign_style()
-    return col
-
-
-def _pct(field: str, header: str) -> dict:
-    """Column definition for a signed percentage stored as a fraction."""
-    return {
-        "field": field,
-        "headerName": header,
-        "type": "rightAligned",
-        "valueFormatter": {
-            "function": ("params.value == null ? '' : d3.format('+.2%')(params.value)")
-        },
-        "cellStyle": _sign_style(),
-    }
-
-
-def _number(field: str, header: str, fmt: str = ",.2f") -> dict:
-    """Column definition for a plain number."""
-    return {
-        "field": field,
-        "headerName": header,
-        "type": "rightAligned",
-        "valueFormatter": {"function": f"d3.format('{fmt}')(params.value)"},
-    }
-
-
-def _sign_style() -> dict:
-    """Color positive values green and negative values red."""
-    return {
-        "styleConditions": [
-            {"condition": "params.value > 0", "style": {"color": POSITIVE_COLOR}},
-            {"condition": "params.value < 0", "style": {"color": NEGATIVE_COLOR}},
-        ]
-    }
-
-
-def _grid(grid_id: str, rows: pd.DataFrame, columns: list, page_size: int = 0):
-    """Create a styled AG Grid."""
-    options = {"domLayout": "autoHeight", "animateRows": False}
-    if page_size:
-        options |= {"pagination": True, "paginationPageSize": page_size}
-    fields = [col["field"] for col in columns]
-    rows = rows[fields].astype(object).where(rows[fields].notna(), None)
-    return dag.AgGrid(
-        id=grid_id,
-        rowData=rows.to_dict("records"),
-        columnDefs=columns,
-        defaultColDef={
-            "sortable": True,
-            "filter": True,
-            "resizable": True,
-            "minWidth": 110,
-        },
-        columnSize="responsiveSizeToFit",
-        dashGridOptions=options,
-        style={"height": None},
-    )
-
-
 SUMMARY_COLUMNS = [
-    {"field": "portfolio", "headerName": "Portfolio", "pinned": "left"},
-    _money("market_value", "Market value"),
-    _money("equity", "Equity"),
-    _money("cash", "Cash"),
-    _money("cost", "Cost basis"),
-    _money("return", "Return", signed=True),
-    _pct("return_pct", "Return %"),
-    _pct("benchmark_pct", "Benchmark %"),
-    _pct("excess_pct", "vs Benchmark"),
-    _money("unrealized", "Unrealized", signed=True),
-    _money("realized", "Realized", signed=True),
-    _money("dividends", "Dividends"),
+    ui.text_col("portfolio", "Portfolio", pinned="left"),
+    ui.money_col("market_value", "Market value"),
+    ui.money_col("equity", "Equity"),
+    ui.money_col("cash", "Cash"),
+    ui.money_col("cost", "Cost basis"),
+    ui.money_col("return", "Return", signed=True),
+    ui.pct_col("return_pct", "Return %"),
+    ui.pct_col("benchmark_pct", "Benchmark %"),
+    ui.pct_col("excess_pct", "vs Benchmark"),
+    ui.money_col("unrealized", "Unrealized", signed=True),
+    ui.money_col("realized", "Realized", signed=True),
+    ui.money_col("dividends", "Dividends"),
 ]
 
 HOLDINGS_COLUMNS = [
-    {"field": "ticker", "headerName": "Ticker", "pinned": "left"},
-    _money("market_value", "Market value"),
-    _pct("weight", "Weight"),
-    _number("cumulative_units", "Units", ",.2f"),
-    _money("average_price", "Avg price", decimals=2),
-    _money("last_price", "Last price", decimals=2),
-    _money("return", "Return", signed=True),
-    _pct("dwrr_pct", "Return %"),
-    _pct("dwrr_ann_pct", "Annualized %"),
-    _money("unrealized", "Unrealized", signed=True),
-    _money("realized", "Realized", signed=True),
-    _money("cumulative_dividend", "Dividends"),
+    ui.text_col("ticker", "Ticker", pinned="left"),
+    ui.money_col("market_value", "Market value"),
+    ui.pct_col("weight", "Weight"),
+    ui.number_col("cumulative_units", "Units", ",.2f"),
+    ui.money_col("average_price", "Avg price", decimals=2),
+    ui.money_col("last_price", "Last price", decimals=2),
+    ui.money_col("return", "Return", signed=True),
+    ui.pct_col("dwrr_pct", "Return %"),
+    ui.pct_col("dwrr_ann_pct", "Annualized %"),
+    ui.money_col("unrealized", "Unrealized", signed=True),
+    ui.money_col("realized", "Realized", signed=True),
+    ui.money_col("cumulative_dividend", "Dividends"),
 ]
 
 TRANSACTION_COLUMNS = [
     {"field": "date", "headerName": "Date", "sort": "desc"},
     {"field": "ticker", "headerName": "Ticker"},
     {"field": "type", "headerName": "Type"},
-    _number("units", "Units", ",.4f"),
-    _money("price", "Price", decimals=2),
-    _money("cost", "Cost", decimals=2, signed=True),
+    ui.number_col("units", "Units", ",.4f"),
+    ui.money_col("price", "Price", decimals=2),
+    ui.money_col("cost", "Cost", decimals=2, signed=True),
 ]
 
 
@@ -469,32 +397,6 @@ TRANSACTION_COLUMNS = [
 #  | |__| (_| | |_| | (_) | |_| | |_
 #  |_____\__,_|\__, |\___/ \__,_|\__|
 #              |___/
-
-
-def _loading(child, height: int = 320) -> dcc.Loading:
-    """Wrap a component with a skeleton loader."""
-    return dcc.Loading(
-        child, custom_spinner=dmc.Skeleton(visible=True, h=height, w="100%")
-    )
-
-
-def _stat(stat_id: str, label: str) -> dbc.Col:
-    """Create a stat tile."""
-    return dbc.Col(
-        dbc.Card(
-            dbc.CardBody(
-                [
-                    html.Div(label, className="text-muted small"),
-                    html.H4(id=stat_id, className="mb-0"),
-                    html.Small(id=f"{stat_id}-sub", className="text-muted"),
-                ]
-            ),
-            className="h-100",
-        ),
-        xs=6,
-        lg=3,
-        className="mb-3",
-    )
 
 
 def layout():
@@ -538,7 +440,7 @@ def layout():
                 [
                     dbc.CardHeader(html.H4("Portfolio Manager", className="mb-0")),
                     dbc.CardBody(
-                        _loading(
+                        ui.skeleton(
                             html.Div(
                                 [
                                     dcc.Graph(
@@ -577,13 +479,15 @@ def layout():
                     ),
                     dbc.CardBody(
                         [
-                            _loading(
+                            ui.skeleton(
                                 dbc.Row(
                                     [
-                                        _stat("stat-market-value", "Market value"),
-                                        _stat("stat-return", "Return"),
-                                        _stat("stat-return-pct", "Return %"),
-                                        _stat("stat-benchmark", "Benchmark"),
+                                        ui.stat_tile(
+                                            "stat-market-value", "Market value"
+                                        ),
+                                        ui.stat_tile("stat-return", "Return"),
+                                        ui.stat_tile("stat-return-pct", "Return %"),
+                                        ui.stat_tile("stat-benchmark", "Benchmark"),
                                     ]
                                 ),
                                 height=110,
@@ -598,7 +502,7 @@ def layout():
                                 size="xs",
                                 className="mb-2",
                             ),
-                            _loading(
+                            ui.skeleton(
                                 dcc.Graph(
                                     id="portfolio-graph",
                                     config={"displaylogo": False},
@@ -606,9 +510,9 @@ def layout():
                                 height=420,
                             ),
                             html.H5("Holdings", className="mt-4"),
-                            _loading(html.Div(id="portfolio-holdings-table")),
+                            ui.skeleton(html.Div(id="portfolio-holdings-table")),
                             html.H5("Transactions", className="mt-4"),
-                            _loading(html.Div(id="portfolio-transactions-table")),
+                            ui.skeleton(html.Div(id="portfolio-transactions-table")),
                         ]
                     ),
                 ],
@@ -657,16 +561,11 @@ def update_manager(period, _refresh_clicks, selected):
 
     return (
         create_summary_figure(summary),
-        _grid("portfolio-manager-grid", summary, SUMMARY_COLUMNS),
+        ui.ag_grid("portfolio-manager-grid", summary, SUMMARY_COLUMNS),
         asof,
         options,
         selected,
     )
-
-
-def _signed_money(value: float) -> str:
-    """Format a dollar value with its sign, e.g. +$1,234."""
-    return f"{'-' if value < 0 else '+'}${abs(value):,.0f}"
 
 
 @callback(
@@ -707,12 +606,12 @@ def update_portfolio(name, period):
         f"${total['market_value']:,.0f}",
         f"equity ${total['equity']:,.0f} · cash ${total['cash']:,.0f}",
         html.Span(
-            _signed_money(total["return"]),
+            ui.money(total["return"], signed=True),
             style={"color": POSITIVE_COLOR if total["return"] >= 0 else NEGATIVE_COLOR},
         ),
         (
-            f"unrealized {_signed_money(total['unrealized'])} · "
-            f"realized {_signed_money(total['realized'])}"
+            f"unrealized {ui.money(total['unrealized'], signed=True)} · "
+            f"realized {ui.money(total['realized'], signed=True)}"
         ),
         html.Span(
             f"{return_pct:+.2%}",
@@ -741,8 +640,8 @@ def update_portfolio(name, period):
 
     return [
         *stats,
-        _grid("portfolio-holdings-grid", holdings, HOLDINGS_COLUMNS, page_size=15),
-        _grid(
+        ui.ag_grid("portfolio-holdings-grid", holdings, HOLDINGS_COLUMNS, page_size=15),
+        ui.ag_grid(
             "portfolio-transactions-grid",
             transactions,
             TRANSACTION_COLUMNS,

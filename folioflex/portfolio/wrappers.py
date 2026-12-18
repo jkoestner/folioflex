@@ -196,6 +196,36 @@ class Fred:
 
         return fred_summary
 
+    def get_series(
+        self, series_id: str, start: Optional[str] = None
+    ) -> Optional[pd.Series]:
+        """
+        Get the observations of a FRED series.
+
+        Parameters
+        ----------
+        series_id : str
+            the FRED series id, e.g. UNRATE
+        start : str (optional)
+            the first date to get - format YYYY-MM-DD
+            default is all observations
+
+        Returns
+        -------
+        series : Series
+            observations indexed by date without missing values, None when there is
+            no FRED API key
+
+        """
+        if config_helper.FRED_API is None:
+            logger.warning(
+                "No FRED API key found you can sign up free here http://research.stlouisfed.org/fred2/"
+            )
+            return None
+        fred = fredapi.Fred(api_key=config_helper.FRED_API)
+        series = fred.get_series(series_id, observation_start=start)
+        return series.dropna()
+
 
 class TradingView:
     """
@@ -270,11 +300,14 @@ class TradingView:
         headers = {"Origin": "https://us.tradingview.com"}
         response = requests.get(url, params=payload, headers=headers).json()
         calendar = pd.DataFrame(response["result"])
-        calendar["date"] = pd.to_datetime(calendar["date"]).dt.date
+        release = pd.to_datetime(calendar["date"]).dt.tz_convert("US/Eastern")
+        calendar["date"] = release.dt.date
+        calendar["time"] = release.dt.strftime("%H:%M")
         # select columns to keep
         calendar = calendar[
             [
                 "date",
+                "time",
                 "title",
                 "indicator",
                 "source",
@@ -282,6 +315,7 @@ class TradingView:
                 "actual",
                 "previous",
                 "forecast",
+                "unit",
                 "comment",
                 "importance",
                 "country",
@@ -565,6 +599,49 @@ class Yahoo:
         earnings_calendar = yf.Ticker(ticker).get_earnings_dates()
         earnings_calendar = earnings_calendar.head(limit)
         return earnings_calendar
+
+    def insider_transactions(self, ticker: str) -> pd.DataFrame:
+        """
+        Get the insider transactions for ticker.
+
+        Parameters
+        ----------
+        ticker : str
+            symbol to get data for
+
+        Returns
+        -------
+        insider_transactions : DataFrame
+            provides insider transactions on ticker, newest first
+               - date
+               - insider
+               - position
+               - transaction
+               - shares
+               - value
+
+        """
+        columns = ["date", "insider", "position", "transaction", "shares", "value"]
+        insider = yf.Ticker(ticker).insider_transactions
+        if insider is None or insider.empty:
+            return pd.DataFrame(columns=columns)
+        insider = insider.rename(
+            columns={
+                "Start Date": "date",
+                "Insider": "insider",
+                "Position": "position",
+                "Text": "transaction",
+                "Shares": "shares",
+                "Value": "value",
+            }
+        )
+        # the text is empty for some transactions such as gifts and awards
+        insider["transaction"] = insider["transaction"].where(
+            insider["transaction"].astype(str).str.strip() != "",
+            insider.get("Transaction"),
+        )
+        insider["date"] = pd.to_datetime(insider["date"])
+        return insider[columns].sort_values("date", ascending=False)
 
     def fast_info(self, ticker: str) -> Dict[str, Any]:
         """
