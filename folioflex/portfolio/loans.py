@@ -323,31 +323,6 @@ def get_credit_card_value(engine: "Engine", user: Optional[str] = None) -> float
         The value of the loan accounts.
 
     """
-    # get the accounts from database
-    user_df = engine.read_table("users_table")
-    item_df = engine.read_table("items_table")
-    account_df = engine.read_table("accounts_table")
-    account_df = pd.merge(
-        account_df,
-        item_df[["id", "plaid_institution_id", "user_id"]],
-        left_on="item_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_item"],
-    )
-    account_df.drop(columns=["id_item"], inplace=True)
-    account_df = pd.merge(
-        account_df,
-        user_df[["id", "username"]],
-        left_on="user_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_user"],
-    )
-    account_df.drop(columns=["id_user"], inplace=True)
-    if user is not None:
-        account_df = account_df[account_df["username"] == user]
-    account_df = account_df[account_df["subtype"] == "credit card"]
-    loan_value = account_df["current_balance"].sum()
+    loan_value = engine.get_account_balance("credit card", username=user)
 
     return loan_value

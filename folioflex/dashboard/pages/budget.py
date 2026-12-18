@@ -21,6 +21,9 @@ logger = custom_logger.setup_logging(__name__)
 
 dash.register_page(__name__, path="/budget", title="folioflex - Budget", order=5)
 
+# seconds to reuse loaded transactions between callbacks
+TX_CACHE_TTL = 300
+
 
 def layout():
     """Create layout for the budget dashboard."""
@@ -31,9 +34,7 @@ def layout():
     current_month = (datetime.datetime.now()).strftime("%Y-%m")
     budget_section = current_user.get_id()
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
-    budget_df = bdgt.get_transactions()
-    budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=bdgt.zero_txs)
-    labels = sorted(budget_df["label"].dropna().unique().tolist())
+    labels = bdgt.get_labels()
     label_options = [{"label": label, "value": label} for label in labels]
 
     return dbc.Container(
@@ -579,7 +580,7 @@ def update_budgetchart(n_clicks, input_value, zero_labels):
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
     zero_labels = zero_labels or []
     columns_to_zero = list(set(bdgt.zero_txs) | set(zero_labels))
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=columns_to_zero)
     budget_view = bdgt.budget_view(
         budget_df, target_date=input_value, exclude_labels=["income"]
@@ -609,7 +610,7 @@ def update_incomeview(n_clicks, input_value, zero_labels):
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
     zero_labels = zero_labels or []
     columns_to_zero = list(set(bdgt.zero_txs) | set(zero_labels))
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=columns_to_zero)
     income_chart = bdgt.display_income_view(budget_df)
 
@@ -629,7 +630,7 @@ def update_comparechart(n_clicks, input_value, zero_labels):
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
     zero_labels = zero_labels or []
     columns_to_zero = list(set(bdgt.zero_txs) | set(zero_labels))
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=columns_to_zero)
     compare_chart = bdgt.display_compare_expenses_view(
         budget_df, target_date=input_value, avg_months=3
@@ -647,7 +648,7 @@ def update_category_chart(n_clicks, selected_label):
     """Display category chart."""
     budget_section = current_user.get_id()
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=bdgt.zero_txs)
 
     expense_chart = bdgt.display_category_trend(budget_df, selected_label)
@@ -673,7 +674,7 @@ def update_expenses_table(clickData, selected_label, zero_labels):
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
     zero_labels = zero_labels or []
     columns_to_zero = list(set(bdgt.zero_txs) | set(zero_labels))
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=columns_to_zero)
 
     expense_tbl = bdgt.category_tx_view(
@@ -709,7 +710,7 @@ def update_subscription_table(n_clicks, active_only):
     budget_section = current_user.get_id()
 
     bdgt = budget.Budget(config_path="config.yml", budget=budget_section)
-    budget_df = bdgt.get_transactions()
+    budget_df = bdgt.get_transactions(cache_ttl=TX_CACHE_TTL)
     budget_df = bdgt.modify_transactions(budget_df, columns_to_zero=bdgt.zero_txs)
 
     subscription_tbl = bdgt.identify_subscriptions(
@@ -741,9 +742,11 @@ def update_assets_table(n_clicks):
         return dash.no_update
     budget_section = current_user.get_id()
 
-    engine = database.Engine(config_path="config.yml")
-    # get asset_df
-    asset_df = assets.get_asset_df(engine=engine, user=budget_section, current=True)
+    engine = database.get_engine("config.yml")
+    # get asset_df (current values) and the full history for the chart
+    asset_df, unfiltered_asset_df = assets.get_asset_dfs(
+        engine=engine, user=budget_section
+    )
 
     # create the table
     assets_tbl_div = html.Div(
@@ -757,9 +760,6 @@ def update_assets_table(n_clicks):
     )
 
     # create the chart
-    unfiltered_asset_df = assets.get_asset_df(
-        engine=engine, user=budget_section, current=False
-    )
     asset_chart = assets.display_asset_trend(unfiltered_asset_df)
 
     return assets_tbl_div, dcc.Graph(figure=asset_chart)
@@ -776,7 +776,7 @@ def update_loans_table(n_clicks):
         return dash.no_update
     budget_section = current_user.get_id()
 
-    engine = database.Engine(config_path="config.yml")
+    engine = database.get_engine("config.yml")
     # get loans in config
     loans_df = loans.get_loan_df(
         config_path="config.yml", engine=engine, user=budget_section

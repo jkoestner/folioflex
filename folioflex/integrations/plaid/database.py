@@ -1,5 +1,7 @@
 """Database helper functions for folioflex."""
 
+from functools import lru_cache, wraps
+
 import pandas as pd
 import sqlalchemy as sa
 
@@ -8,6 +10,60 @@ from folioflex.utils import config_helper, custom_logger
 pd.options.display.float_format = "{:,.2f}".format
 
 logger = custom_logger.setup_logging(__name__)
+
+
+# incremented on every write through an Engine in this process, so caches of
+# database reads can tell when their data is stale
+_data_version = 0
+
+
+def data_version() -> int:
+    """
+    Get the current data version of this process.
+
+    Returns
+    -------
+    int
+        a counter incremented after every write made through an Engine
+
+    """
+    return _data_version
+
+
+def _writes(method):
+    """Mark an Engine method as a write so caches know the data changed."""
+
+    @wraps(method)
+    def wrapper(*args, **kwargs):
+        global _data_version  # noqa: PLW0603
+        try:
+            return method(*args, **kwargs)
+        finally:
+            _data_version += 1
+
+    return wrapper
+
+
+@lru_cache(maxsize=None)
+def get_engine(config_path: str) -> "Engine":
+    """
+    Get a shared engine for a config path.
+
+    Creating an Engine creates a new connection pool, so long running processes
+    such as the dashboard should reuse one engine instead of creating one per request.
+
+    Parameters
+    ----------
+    config_path : str
+        the location of the config file
+
+    Returns
+    -------
+    Engine
+        the shared engine for the config path
+
+    """
+    return Engine(config_path)
 
 
 class Engine:
@@ -124,6 +180,7 @@ class Engine:
             logger.error(f"Table '{table_name}' does not exist.")
             return pd.DataFrame()
 
+    @_writes
     def write_table(
         self, df, table_name, if_exists="append", avoid_dups=None, **kwargs
     ):
@@ -166,6 +223,7 @@ class Engine:
                 "No new rows to insert; all rows already exist in the table."
             )
 
+    @_writes
     def bulk_update(self, tx_df, table_name, where_column):
         """
         Perform a bulk update on the specified table.
@@ -274,6 +332,67 @@ class Engine:
             )
             account = dict(result.mappings().fetchone() or {})
         return account
+
+    def get_account_balance(self, subtype: str, username: str | None = None) -> float:
+        """
+        Get the total current balance of accounts of a subtype.
+
+        Parameters
+        ----------
+        subtype : str
+            The account subtype, e.g. 'checking' or 'credit card'.
+        username : str, optional
+            The username to filter the accounts by.
+
+        Returns
+        -------
+        balance : float
+            The summed current balance of the accounts.
+
+        """
+        query = """
+            SELECT COALESCE(SUM(a.current_balance), 0)
+            FROM accounts_table a
+            JOIN items_table i ON a.item_id = i.id
+            JOIN users_table u ON i.user_id = u.id
+            WHERE a.subtype = :subtype
+              AND (CAST(:username AS text) IS NULL OR u.username = :username)
+        """
+        with self.engine.connect() as conn:
+            balance = conn.execute(
+                sa.text(query), {"subtype": subtype, "username": username}
+            ).scalar()
+        return float(balance)
+
+    def get_labels(self, username: str | None = None) -> list[str]:
+        """
+        Get the distinct labels of the non-pending transactions.
+
+        Parameters
+        ----------
+        username : str, optional
+            The username to filter the transactions by.
+
+        Returns
+        -------
+        labels : list
+            The sorted distinct labels.
+
+        """
+        query = """
+            SELECT DISTINCT t.label
+            FROM transactions_table t
+            JOIN accounts_table a ON t.account_id = a.id
+            JOIN items_table i ON a.item_id = i.id
+            JOIN users_table u ON i.user_id = u.id
+            WHERE t.label IS NOT NULL
+              AND NOT t.pending
+              AND (CAST(:username AS text) IS NULL OR u.username = :username)
+            ORDER BY t.label
+        """
+        with self.engine.connect() as conn:
+            labels = conn.execute(sa.text(query), {"username": username}).scalars()
+            return list(labels)
 
     def get_user_accounts(self, user_id: int) -> pd.DataFrame:
         """
@@ -436,6 +555,7 @@ class Engine:
 
         return plaid_transactions
 
+    @_writes
     def add_item(
         self, item_id: str, user_id: int, access_token: str, institution_id: str
     ) -> None:
@@ -489,6 +609,7 @@ class Engine:
                 logger.error(f"Error executing add item query: {e!s}")
                 raise
 
+    @_writes
     def add_accounts(self, accounts: list[dict]) -> None:
         """
         Add accounts to the database.
@@ -546,6 +667,7 @@ class Engine:
             logger.error(f"Unexpected error in add_accounts: {e!s}")
             raise
 
+    @_writes
     def add_transactions(self, transactions: list) -> None:
         """
         Add or update transactions in the database.
@@ -629,6 +751,7 @@ class Engine:
             logger.error(f"Unexpected error in add_transactions: {e!s}")
             raise
 
+    @_writes
     def delete_item(self, plaid_item_id: str) -> None:
         """
         Delete item from the database.
@@ -650,6 +773,7 @@ class Engine:
                 logger.error(f"Error executing delete item query: {e!s}")
                 raise
 
+    @_writes
     def delete_accounts(self, plaid_account_ids: list) -> None:
         """
         Delete accounts from the database.
@@ -671,6 +795,7 @@ class Engine:
                 logger.error(f"Error executing delete accounts query: {e!s}")
                 raise
 
+    @_writes
     def delete_transactions(self, plaid_transaction_ids: list) -> None:
         """
         Delete transactions from the database.
