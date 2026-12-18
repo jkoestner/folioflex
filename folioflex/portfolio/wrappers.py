@@ -788,12 +788,15 @@ class KBB:
         self.value: Optional[int] = None
 
     def get_value(
-        self, params: Dict[str, Any], proxy: Optional[str] = None
+        self,
+        params: Dict[str, Any],
+        proxy: Optional[str] = None,
+        scraper: str = "selenium",
     ) -> Union[float, None]:
         """
         Get the value for car.
 
-        supported intents are 'trade-in-sell' and 'buy-new'
+        supported intents are 'trade-in-sell', 'buy-new', and 'buy-used'
 
         Parameters
         ----------
@@ -801,6 +804,10 @@ class KBB:
             dictionary of car parameters
         proxy : str, optional
             proxy to use for requests
+        scraper : str, optional
+            how to fetch the page: 'selenium' (default) opens the page in a
+            browser using the chatbot scraper, 'requests' uses a plain http request
+            which kbb currently blocks
 
         Returns
         -------
@@ -849,12 +856,50 @@ class KBB:
                 "x-coxauto-aka-data": f"US|VA|{params.get('zipcd')}|VA|||0|0|800|1280|Windows NT|Chrome"  # noqa: E501
             }
 
-        # get the value
-        response = requests.get(url, headers=headers, proxies=proxies, cookies=cookies)
+        # get the page
+        if scraper == "selenium":
+            # imported here so selenium is only loaded when needed
+            from folioflex.chatbot import scraper as ffx_scraper  # noqa: PLC0415
+
+            if cookies:
+                logger.warning("zipcd cookie is not applied when using selenium")
+            soup, _ = ffx_scraper.scrape_selenium(url, proxy=proxy)
+            page_text = str(soup)
+        elif scraper == "requests":
+            response = requests.get(
+                url, headers=headers, proxies=proxies, cookies=cookies
+            )
+            if response.status_code != 200:
+                logger.warning(
+                    f"kbb returned status {response.status_code}, try "
+                    f"scraper='selenium'"
+                )
+            page_text = response.text
+        else:
+            logger.warning("Only 'selenium' and 'requests' scrapers are supported")
+            return None
+
+        # get the value from the pricing range (current kbb layout), uses midpoint
+        range_low = re.search(
+            r'data-automation="ymmt-pricing-range-low">\$([\d,]+)<', page_text
+        )
+        range_high = re.search(
+            r'data-automation="ymmt-pricing-range-high">\$([\d,]+)<', page_text
+        )
+        if range_low and range_high:
+            low = int(range_low.group(1).replace(",", ""))
+            high = int(range_high.group(1).replace(",", ""))
+            value = round((low + high) / 2)
+            logger.debug(f"url: {url}")
+            logger.debug(f"value range: {low} - {high}, using midpoint {value}")
+            self.value = value
+            return value
+
+        # fallback to the legacy kbb layout
         if params["intent"] == "trade-in-sell":
-            match = re.search(r',"value":(\d+)', response.text)
+            match = re.search(r',"value":(\d+)', page_text)
         elif params["intent"] == "buy-new" or params["intent"] == "buy-used":
-            match = re.search(r'"price":(\d+)', response.text)
+            match = re.search(r'"price":(\d+)', page_text)
         else:
             logger.warning(
                 "Only 'trade-in-sell', 'buy-new', and 'buy-used' intents are supported"
