@@ -414,9 +414,14 @@ class Engine:
             SELECT
                 a.item_id,
                 a.id,
+                a.name,
                 a.official_name,
+                a.mask,
                 a.current_balance,
+                a.available_balance,
                 a.type,
+                a.subtype,
+                i.status AS item_status,
                 a.updated_at
             FROM accounts a
             JOIN items i ON a.item_id = i.id
