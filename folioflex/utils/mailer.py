@@ -7,6 +7,7 @@ to send in the emails.
 """
 
 import datetime
+import html
 import smtplib
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -324,20 +325,30 @@ def generate_report(
         )
 
     if chatbot:
-        chatbot = providers.GPTchat(provider="openai")
-        # get the url to scrape
-        scrape_url = "https://www.wsj.com/finance"
+        # the chatbot is optional, so a failure here should not stop the
+        # rest of the report from being sent
+        try:
+            chatbot = providers.GPTchat(provider="openai")
+            # get the url to scrape
+            scrape_url = "https://www.wsj.com/finance"
 
-        # get the query
-        response = chatbot.chat(
-            query="could you summarize this for me?",
-            scrape_url=scrape_url,
-            proxy=proxy,
-            scraper=scraper,
-            port=port,
-            model=model,
-        )
-        response = response.replace("\n", "<br>")
+            # get the query
+            response = chatbot.chat(
+                query="could you summarize this for me?",
+                scrape_url=scrape_url,
+                proxy=proxy,
+                scraper=scraper,
+                port=port,
+                model=model,
+            )
+            response = response.replace("\n", "<br>")
+        except Exception as e:
+            logger.exception("Chatbot section failed, sending report without it")
+            reason = html.escape(f"{type(e).__name__}: {e}")
+            max_reason_len = 500
+            if len(reason) > max_reason_len:
+                reason = reason[:max_reason_len] + "..."
+            response = f"Chatbot failed to generate a response: {reason}"
 
         message += f"<p>Chatbot Response</p><ul><li>{response}</li></ul>"
 
