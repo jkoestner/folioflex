@@ -94,6 +94,7 @@ def generate_report(
     proxy=None,
     port=None,
     scraper="bee",
+    model=None,
 ):
     """
     Generate report of portfolio performance and send to email.
@@ -144,6 +145,9 @@ def generate_report(
         Port to use for the chatbot
     scraper : str (optional)
         Scraper to use for the chatbot, "bee" by default
+    model : str (optional)
+        Model to use for the chatbot. Defaults to `openai_model` in the gpt
+        section of the config, then to the provider's default model.
 
     Returns
     -------
@@ -331,6 +335,7 @@ def generate_report(
             proxy=proxy,
             scraper=scraper,
             port=port,
+            model=model,
         )
         response = response.replace("\n", "<br>")
 

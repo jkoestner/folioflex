@@ -187,6 +187,7 @@ _gpt_config = get_config_options(config_file, "config", "gpt")
 HUGCHAT_LOGIN = _gpt_config.get("hugchat_login", None)
 HUGCHAT_PASSWORD = _gpt_config.get("hugchat_password", None)
 OPENAI_API_KEY = _gpt_config.get("openai_api_key", None)
+OPENAI_MODEL = _gpt_config.get("openai_model", None)
 BROWSER_LOCATION = _gpt_config.get("browser_location", None)
 BROWSER_EXTENSION = _gpt_config.get("browser_extension", None)
 

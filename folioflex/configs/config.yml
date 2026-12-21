@@ -29,6 +29,7 @@ config:
     hugchat_login: None
     hugchat_password: None
     openai_api_key: None
+    openai_model: None
     browser_location: None
     browser_extension: None
   other:

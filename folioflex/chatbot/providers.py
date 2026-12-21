@@ -16,6 +16,9 @@ from folioflex.utils import config_helper, custom_logger
 
 logger = custom_logger.setup_logging(__name__)
 
+# used when no model is passed in and none is set in the config
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
+
 
 class GPTchat:
     """
@@ -325,7 +328,7 @@ class OpenaiProvider(ChatBotProvider):
 
         return self.chatbot
 
-    def get_query(self, query, scrape_url=None, model="gpt-5-nano", **kwargs):
+    def get_query(self, query, scrape_url=None, model=None, **kwargs):
         """
         Get query from chatbot.
 
@@ -337,8 +340,9 @@ class OpenaiProvider(ChatBotProvider):
             the query to send to the chatbot
         scrape_url : str
             the url to scrape
-        model : str
-            the model to use
+        model : str (optional)
+            the model to use. Falls back to `openai_model` in the gpt section
+            of the config, then to DEFAULT_OPENAI_MODEL.
         kwargs : dict
             keyword arguments for the options of the chromedriver
 
@@ -353,6 +357,7 @@ class OpenaiProvider(ChatBotProvider):
         formatted_response = ""
         if not self.chatbot:
             raise ValueError("Please initialize the chatbot first.")
+        model = model or config_helper.OPENAI_MODEL or DEFAULT_OPENAI_MODEL
         if scrape_url:
             scrape_results = scraper.scrape_html(scrape_url, **kwargs)
             scrape_text = scrape_results["text"]
@@ -361,7 +366,7 @@ class OpenaiProvider(ChatBotProvider):
             if scrape_text is None:
                 return f"Did not find any text to scrape at {url}."
 
-        logger.info("querying the chatbot - OpenAI")
+        logger.info(f"querying the chatbot - OpenAI - model: {model}")
         response = self.chatbot.chat.completions.create(
             model=model,
             messages=[
