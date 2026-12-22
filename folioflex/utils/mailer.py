@@ -138,6 +138,8 @@ def generate_report(
             - portfolio
             - date (optional)
             - lookback (optional)
+            - min_balance (optional), minimum market value a position needs to
+              be listed in the gainers/losers, 10 by default
     chatbot : bool
         Whether to use the chatbot to get the query
     proxy : str (optional)
@@ -276,6 +278,7 @@ def generate_report(
         portfolio = portfolio_performance.get("portfolio")
         date = portfolio_performance.get("date", None)
         lookback = portfolio_performance.get("lookback", None)
+        min_balance = portfolio_performance.get("min_balance", 10)
 
         portfolio_summary = Portfolio(
             config_path=config_path, portfolio=portfolio
@@ -289,7 +292,10 @@ def generate_report(
 
         # gainers/losers
         nbr_of_tickers = 5
-        conditions = ~portfolio_summary.index.str.contains("Cash|benchmark|portfolio")
+        # small leftover positions are excluded, abs is used to keep short positions
+        conditions = ~portfolio_summary.index.str.contains(
+            "Cash|benchmark|portfolio"
+        ) & (portfolio_summary["market_value"].abs() >= min_balance)
         gainers = (
             portfolio_summary[conditions & (portfolio_summary["dwrr_pct"] > 0)]
             .sort_values(by="dwrr_pct", ascending=False)
