@@ -8,6 +8,7 @@ to send in the emails.
 
 import datetime
 import html
+import re
 import smtplib
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
@@ -83,6 +84,34 @@ def send_email(message, subject, email_list, image_list=None):
     except smtplib.SMTPException as e:
         logger.warning(f"Error sending email: {e}")
         return False
+
+
+def linkify_urls(text):
+    """
+    Convert plain urls in text to clickable html links.
+
+    Urls that are already part of an html tag are left as is.
+
+    Parameters
+    ----------
+    text : str
+        Text that may contain urls
+
+    Returns
+    -------
+    str
+        Text with the urls wrapped in anchor tags
+
+    """
+
+    def _to_link(match):
+        url = html.escape(html.unescape(match.group(0)))
+        return f'<a href="{url}">{url}</a>'
+
+    # the last character can't be punctuation, so a url ending a sentence
+    # doesn't include the period
+    pattern = r"""(?<!["'=>])https?://[^\s<>"')\]]*[^\s<>"')\].,;:!?*]"""
+    return re.sub(pattern, _to_link, text)
 
 
 def generate_report(
@@ -347,7 +376,7 @@ def generate_report(
                 port=port,
                 model=model,
             )
-            response = response.replace("\n", "<br>")
+            response = linkify_urls(response).replace("\n", "<br>")
         except Exception as e:
             logger.exception("Chatbot section failed, sending report without it")
             reason = html.escape(f"{type(e).__name__}: {e}")
