@@ -1739,24 +1739,32 @@ class Portfolio:
 
             # calculating the dietz return
             # ----------------------------
-            return_transactions["weight"] = (
-                days - (return_transactions["date"] - start_date).dt.days
-            ) / (days)
-            return_transactions["weighted_value"] = (
-                return_transactions["return_txs"] * return_transactions["weight"]
-            )
-            mdrr_return_pct = return_transactions["return_txs"].sum() / (
-                return_transactions["weighted_value"].sum() * -1
-            )
-            # where mdrr can't be calculated
-            if mdrr_return_pct is None:
-                pass
-            elif mdrr_return_pct > max_percentage:
-                pass
-            elif mdrr_return_pct < -1:
-                pass
+            # needs at least a day of history to weight the transactions, which isn't
+            # the case when the position was opened on the performance date
+            if days == 0:
+                logger.info(
+                    f"{ticker} was opened on the performance date `{date}`, "
+                    f"skipping the dietz return"
+                )
             else:
-                mdrr_ann_return_pct = (1 + mdrr_return_pct) ** (365 / days) - 1
+                return_transactions["weight"] = (
+                    days - (return_transactions["date"] - start_date).dt.days
+                ) / (days)
+                return_transactions["weighted_value"] = (
+                    return_transactions["return_txs"] * return_transactions["weight"]
+                )
+                mdrr_return_pct = return_transactions["return_txs"].sum() / (
+                    return_transactions["weighted_value"].sum() * -1
+                )
+                # where mdrr can't be calculated
+                if mdrr_return_pct is None:
+                    pass
+                elif mdrr_return_pct > max_percentage:
+                    pass
+                elif mdrr_return_pct < -1:
+                    pass
+                else:
+                    mdrr_ann_return_pct = (1 + mdrr_return_pct) ** (365 / days) - 1
 
         return_dict = {}
         return_dict["dwrr_return_pct"] = dwrr_return_pct

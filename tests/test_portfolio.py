@@ -153,6 +153,29 @@ def test_calc_cash_return(pf):
     assert round(cash_div_return, 2) == 0.00, "Expected cash div return to be 0%"
 
 
+def test_calc_return_opened_same_day(pf):
+    """Checks a position opened on the performance date at its closing price."""
+    same_day = pd.Timestamp("2022-05-02")
+    tx_hist_df = pd.DataFrame(
+        {
+            "date": [same_day],
+            "ticker": ["TEST"],
+            "units": [1.0],
+            "cumulative_units": [1.0],
+            "cost": [-100.0],
+            "cumulative_cost": [-100.0],
+            "cumulative_cost_without_dividend": [-100.0],
+            "market_value": [100.0],
+            "dividend": [0.0],
+            "cumulative_dividend": [0.0],
+        }
+    )
+    returns = pf._get_return_pct("TEST", same_day, tx_hist_df=tx_hist_df)
+
+    assert returns["dwrr_return_pct"] == 0, "Expected no return on the same day"
+    assert np.isnan(returns["mdrr_return_pct"]), "Expected dietz to be skipped"
+
+
 def test_calc_dividend(pf):
     """Checks calculations of performance - dividend."""
     performance = pf.get_performance(date=date)
