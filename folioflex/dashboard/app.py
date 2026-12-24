@@ -18,7 +18,7 @@ from dash import Input, Output, State, callback, dcc, html
 from flask_login import current_user
 
 from folioflex.dashboard.components import auth
-from folioflex.utils import custom_logger
+from folioflex.utils import config_helper, custom_logger
 
 logger = custom_logger.setup_logging(__name__)
 
@@ -172,10 +172,14 @@ def update_auth_status(pathname):
     try:
         if current_user.is_authenticated:
             return [
-                html.A(
-                    f"Logout ({current_user.id})",
-                    href="/logout",
-                    className="nav-link me-2",
+                html.Form(
+                    html.Button(
+                        f"Logout ({current_user.id})",
+                        type="submit",
+                        className="nav-link me-2",
+                    ),
+                    action="/logout",
+                    method="post",
                 ),
             ]
         else:
@@ -187,4 +191,5 @@ def update_auth_status(pathname):
 
 if __name__ == "__main__":
     custom_logger.set_log_level("DEBUG", module_prefix="pages")
-    app.run(debug=True, host="0.0.0.0")
+    # the debugger can run code, so it is opt in and only reachable from this machine
+    app.run(debug=config_helper.DEBUG is True, host="127.0.0.1")

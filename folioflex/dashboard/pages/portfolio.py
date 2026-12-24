@@ -15,6 +15,7 @@ from dash import Input, Output, callback, ctx, dcc, html
 from flask_login import current_user
 
 from folioflex.dashboard.components import ui
+from folioflex.dashboard.components.auth import require_login
 from folioflex.portfolio import portfolio as pf
 from folioflex.utils import custom_logger
 
@@ -625,6 +626,7 @@ def create_tax_card() -> dbc.Card:
     [Input("portfolio-period", "value"), Input("portfolio-refresh", "n_clicks")],
     dash.State("portfolio-select", "value"),
 )
+@require_login
 def update_manager(period, _refresh_clicks, selected):
     """Update the manager summary for the selected period."""
     get_manager(refresh=ctx.triggered_id == "portfolio-refresh")
@@ -667,6 +669,7 @@ def update_manager(period, _refresh_clicks, selected):
     ],
     [Input("portfolio-select", "value"), Input("portfolio-period", "value")],
 )
+@require_login
 def update_portfolio(name, period):
     """Update the stats and tables of the selected portfolio."""
     if not name:
@@ -742,6 +745,7 @@ def update_portfolio(name, period):
         Input("portfolio-graph-type", "value"),
     ],
 )
+@require_login
 def update_portfolio_graph(name, period, graph_type):
     """Update the trend graph of the selected portfolio."""
     if not name:
@@ -755,9 +759,10 @@ def update_portfolio_graph(name, period, graph_type):
     Input("portfolio-select", "options"),
     prevent_initial_call=True,
 )
+@require_login
 def update_tax_options(options):
     """Update the taxable portfolios once the portfolios are built."""
-    if not options or not current_user.is_authenticated:
+    if not options:
         return []
     return [p.name for p in get_manager().portfolios if not p.roth]
 
@@ -772,10 +777,9 @@ def update_tax_options(options):
     ],
     prevent_initial_call=True,
 )
+@require_login
 def update_tax_report(_n_clicks, start_date, end_date, names):
     """Generate the tax report for the selected dates and portfolios."""
-    if not current_user.is_authenticated:
-        return dbc.Alert("Please login to continue", color="warning")
     names = names or None
     try:
         manager = get_manager()
@@ -869,6 +873,7 @@ def update_tax_report(_n_clicks, start_date, end_date, names):
     dash.State("portfolio-tax-lots-grid", "rowData"),
     prevent_initial_call=True,
 )
+@require_login
 def download_tax_report(n_clicks, rows):
     """Download the lots of the generated tax report."""
     if not n_clicks or not rows:

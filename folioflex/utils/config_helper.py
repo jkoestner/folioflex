@@ -173,6 +173,14 @@ config_file = os.path.join(CONFIG_PATH, "config.yml")
 _credentials_config = get_config_options(config_file, "config", "credentials")
 USERNAME_PASSWORDS = _credentials_config.get("username_passwords", None)
 
+# dashboard
+_dashboard_config = get_config_options(config_file, "config", "dashboard")
+SECRET_KEY = _dashboard_config.get("secret_key", None)
+DEBUG = _dashboard_config.get("debug", False)
+COOKIE_SECURE = _dashboard_config.get("cookie_secure", True)
+SESSION_HOURS = _dashboard_config.get("session_hours", 12)
+PROXY_HOPS = _dashboard_config.get("proxy_hops", 0)
+
 # apis
 _api_config = get_config_options(config_file, "config", "api")
 FRED_API = _api_config.get("fred_api", None)

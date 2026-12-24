@@ -266,6 +266,42 @@ class Engine:
                 trans.rollback()
                 raise e
 
+    @_writes
+    def update_labels(self, labels: dict[int, str | None], user_id: int) -> None:
+        """
+        Update the labels of a user's transactions.
+
+        Nothing is updated when any of the transactions is not the user's.
+
+        Parameters
+        ----------
+        labels : dict
+            The label of each transaction id, None clears the label.
+        user_id : int
+            The id of the user that owns the transactions.
+
+        """
+        query = sa.text(
+            """
+            UPDATE transactions_table
+            SET label = :label
+            WHERE id = :id
+              AND account_id IN (
+                SELECT a.id
+                FROM accounts_table a
+                JOIN items_table i ON a.item_id = i.id
+                WHERE i.user_id = :user_id
+              )
+            """
+        )
+        with self.engine.begin() as conn:
+            for tx_id, label in labels.items():
+                result = conn.execute(
+                    query, {"id": int(tx_id), "label": label, "user_id": user_id}
+                )
+                if result.rowcount != 1:
+                    raise ValueError(f"transaction {tx_id} not found for the user")
+
     def get_user_id(self, username: str) -> int:
         """
         Get the user id for a username.

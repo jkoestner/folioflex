@@ -7,9 +7,13 @@ https://plaid.com/docs/api/
 
 """
 
+import hashlib
+import hmac
 import json
+import time
 from typing import Optional
 
+import jwt
 import pandas as pd
 import requests
 
@@ -22,6 +26,97 @@ headers = {
     "Content-type": "application/json",
 }
 plaid_env = config_helper.PLAID_ENV
+
+# seconds a signed webhook is accepted for, as recommended by plaid
+WEBHOOK_MAX_AGE = 5 * 60
+
+# seconds to reuse a webhook key, so that expired keys are noticed
+WEBHOOK_KEY_TTL = 60 * 60
+_webhook_keys: dict[str, tuple[float, jwt.PyJWK]] = {}
+
+
+def get_webhook_key(key_id: str) -> jwt.PyJWK:
+    """
+    Get the public key that plaid signed a webhook with.
+
+    https://plaid.com/docs/api/webhooks/webhook-verification/
+
+    Parameters
+    ----------
+    key_id : str
+        The key id from the header of the webhook token.
+
+    Returns
+    -------
+    key : jwt.PyJWK
+        The public key.
+
+    """
+    cached = _webhook_keys.get(key_id)
+    if cached and time.monotonic() - cached[0] < WEBHOOK_KEY_TTL:
+        return cached[1]
+
+    response = requests.post(
+        f"https://{plaid_env}.plaid.com/webhook_verification_key/get",
+        headers=headers,
+        json={
+            "client_id": config_helper.PLAID_CLIENT_ID,
+            "secret": config_helper.PLAID_SECRET,
+            "key_id": key_id,
+        },
+        timeout=10,
+    )
+    response.raise_for_status()
+    jwk = response.json()["key"]
+    if jwk.get("expired_at") is not None:
+        raise ValueError("the webhook key has expired")
+    key = jwt.PyJWK.from_dict(jwk, algorithm="ES256")
+    _webhook_keys[key_id] = (time.monotonic(), key)
+    return key
+
+
+def verify_webhook(body: bytes, token: Optional[str]) -> bool:
+    """
+    Verify that a webhook was signed by plaid, is recent, and was not modified.
+
+    https://plaid.com/docs/api/webhooks/webhook-verification/
+
+    Parameters
+    ----------
+    body : bytes
+        The raw body of the request.
+    token : str
+        The value of the `Plaid-Verification` header.
+
+    Returns
+    -------
+    verified : bool
+        Whether the webhook can be trusted.
+
+    """
+    if not token:
+        logger.warning("Rejected a webhook without a verification token")
+        return False
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "ES256":
+            raise ValueError("unexpected signing algorithm")
+        claims = jwt.decode(
+            token,
+            key=get_webhook_key(header["kid"]).key,
+            algorithms=["ES256"],
+            options={"require": ["iat"]},
+            leeway=30,  # allow the clocks to differ
+        )
+        if time.time() - claims["iat"] > WEBHOOK_MAX_AGE:
+            raise ValueError("the webhook is too old")
+        body_hash = hashlib.sha256(body).hexdigest()
+        if not hmac.compare_digest(body_hash, claims["request_body_sha256"]):
+            raise ValueError("the body does not match the signature")
+    except (jwt.PyJWTError, requests.RequestException, KeyError, ValueError) as e:
+        logger.warning(f"Rejected a webhook: {type(e).__name__}: {e}")
+        return False
+    return True
 
 
 def handle_plaid_webhooks(webhook_data: dict) -> dict:
@@ -263,7 +358,7 @@ def transactions_sync(access_token: str, cursor: Optional[str] = None) -> dict:
         The transactions for the item.
 
     """
-    logger.info(f"Fetching transactions for access token: `{access_token}`")
+    logger.info("Fetching transactions")
 
     # initialize dictionary
     transactions = {
@@ -410,7 +505,7 @@ def get_item_info(access_token: str) -> dict:
         The item for the access token.
 
     """
-    logger.debug(f"Getting item info for access token: `{access_token}`")
+    logger.debug("Getting item info")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -442,7 +537,7 @@ def get_accounts(access_token: str) -> dict:
         The accounts for the item.
 
     """
-    logger.info(f"Getting accounts for access token: `{access_token}`")
+    logger.info("Getting accounts")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -511,10 +606,7 @@ def update_item_webhook(access_token: str, webhook: str) -> dict:
         The item for the access token.
 
     """
-    logger.info(
-        f"Updating webhook for access token: `{access_token}` \n"
-        f"webhook: `{webhook}`"
-    )
+    logger.info(f"Updating webhook to `{webhook}`")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -547,7 +639,7 @@ def remove_item(access_token: str) -> dict:
         The request for the item.
 
     """
-    logger.info(f"Removing item from serverfor access token: `{access_token}`")
+    logger.info("Removing item from server")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,

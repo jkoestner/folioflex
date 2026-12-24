@@ -15,6 +15,7 @@ from flask_login import current_user
 
 from folioflex.budget import budget
 from folioflex.dashboard.components import ui
+from folioflex.dashboard.components.auth import require_login
 from folioflex.integrations.plaid import database
 from folioflex.portfolio import assets, loans
 from folioflex.utils import custom_logger
@@ -754,6 +755,7 @@ def _require_open(tab: str, open_tab: str) -> None:
         Input("budget-exclude", "value"),
     ],
 )
+@require_login
 def update_overview(tab, month_value, exclude):
     """Update the overview of the selected month."""
     _require_open("overview", tab)
@@ -797,6 +799,7 @@ def update_overview(tab, month_value, exclude):
     Input("budget-chart", "clickData"),
     prevent_initial_call=True,
 )
+@require_login
 def filter_month_label(click_data):
     """Filter the transactions to the category of a clicked bar."""
     if not click_data:
@@ -813,6 +816,7 @@ def filter_month_label(click_data):
         Input("budget-month-label", "value"),
     ],
 )
+@require_login
 def update_month_table(tab, month_value, exclude, label):
     """Update the transactions of the selected month."""
     _require_open("overview", tab)
@@ -835,6 +839,7 @@ def update_month_table(tab, month_value, exclude, label):
     ],
     State("budget-category", "value"),
 )
+@require_login
 def update_trends(tab, exclude, category):
     """Update the cash flow chart and the category options."""
     _require_open("trends", tab)
@@ -867,6 +872,7 @@ def update_trends(tab, exclude, category):
         Input("budget-exclude", "value"),
     ],
 )
+@require_login
 def update_category_chart(tab, category, exclude):
     """Update the monthly spending of the selected category."""
     _require_open("trends", tab)
@@ -890,6 +896,7 @@ def update_category_chart(tab, category, exclude):
     State("budget-exclude", "value"),
     prevent_initial_call=True,
 )
+@require_login
 def update_category_table(click_data, category, exclude):
     """Show the transactions of a clicked month of the category trend."""
     if ctx.triggered_id == "budget-category" or not click_data or not category:
@@ -917,6 +924,7 @@ def update_category_table(click_data, category, exclude):
         Input("budget-subscription-active", "checked"),
     ],
 )
+@require_login
 def update_subscriptions(tab, active_only):
     """Update the recurring charges."""
     _require_open("subscriptions", tab)
@@ -956,6 +964,7 @@ def update_subscriptions(tab, active_only):
         Input("budget-assets-update", "n_clicks"),
     ],
 )
+@require_login
 def update_net_worth(tab, update_clicks):
     """Update the assets, debts, and net worth."""
     _require_open("networth", tab)
@@ -1002,6 +1011,7 @@ def update_net_worth(tab, update_clicks):
     ],
     prevent_initial_call=True,
 )
+@require_login
 def update_loan_calc(n_clicks, loan_amount, annual_rate, payments, payment):
     """Solve the loan for the value left blank."""
     values = {

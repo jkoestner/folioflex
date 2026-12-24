@@ -19,6 +19,7 @@ from flask_login import current_user
 
 from folioflex.budget import budget, models
 from folioflex.dashboard.components import ui
+from folioflex.dashboard.components.auth import require_login
 from folioflex.integrations import plaid
 from folioflex.utils import custom_logger
 
@@ -80,7 +81,7 @@ def get_data(username: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 def balances(accounts_df: pd.DataFrame) -> dict[str, tuple[float, int]]:
     """Get the total balance and number of accounts of each account type."""
     totals = {}
-    for account_type in ("depository", "investment", "credit"):
+    for account_type in ("depository", "credit"):
         rows = accounts_df[accounts_df["type"] == account_type]
         totals[account_type] = (rows["current_balance"].sum(), len(rows))
     return totals
@@ -259,10 +260,9 @@ def layout():
             html.Div(id="plaid-alert"),
             dbc.Row(
                 [
-                    ui.stat_tile("plaid-cash", "Cash"),
-                    ui.stat_tile("plaid-investments", "Investments"),
-                    ui.stat_tile("plaid-credit", "Credit card debt"),
-                    ui.stat_tile("plaid-net", "Net"),
+                    ui.stat_tile("plaid-cash", "Cash", lg=4),
+                    ui.stat_tile("plaid-credit", "Credit card debt", lg=4),
+                    ui.stat_tile("plaid-net", "Net", xs=12, lg=4),
                 ]
             ),
             ui.card(
@@ -321,12 +321,13 @@ TOAST_OUTPUTS = [
         Output("plaid-alert", "children"),
         *[
             Output(f"plaid-{tile}{part}", "children")
-            for tile in ("cash", "investments", "credit", "net")
+            for tile in ("cash", "credit", "net")
             for part in ("", "-sub")
         ],
     ],
     [Input("plaid-refresh", "n_clicks"), Input("plaid-reload", "data")],
 )
+@require_login
 def update_data(_refresh, _reload):
     """Load the transactions, accounts, and balances of the user."""
     tx_df, accounts_df = get_data(current_user.get_id())
@@ -336,7 +337,7 @@ def update_data(_refresh, _reload):
             "No linked accounts yet. Use “+ Link account” below to connect a bank.",
             color="info",
         )
-        return [[], [], dash.no_update, "0", alert, *["-", ""] * 4]
+        return [[], [], dash.no_update, "0", alert, *["-", ""] * 3]
 
     labels = sorted(tx_df["label"].dropna().unique()) if not tx_df.empty else []
     unlabeled = int(tx_df["label"].isna().sum()) if not tx_df.empty else 0
@@ -347,10 +348,8 @@ def update_data(_refresh, _reload):
     ]
 
     totals = balances(accounts_df)
-    cash, investments, credit = (
-        totals[t][0] for t in ("depository", "investment", "credit")
-    )
-    net = cash + investments - credit
+    cash, credit = (totals[t][0] for t in ("depository", "credit"))
+    net = cash - credit
     updated = pd.to_datetime(accounts_df["updated_at"]).max()
 
     def count(account_type):
@@ -360,8 +359,6 @@ def update_data(_refresh, _reload):
     tiles = [
         ui.money(cash),
         count("depository"),
-        ui.money(investments),
-        count("investment"),
         ui.colored(ui.money(credit), -credit) if credit else ui.money(0),
         count("credit"),
         ui.colored(ui.money(net), net),
@@ -385,6 +382,7 @@ def update_data(_refresh, _reload):
     Input("plaid-search", "value"),
     prevent_initial_call=True,
 )
+@require_login
 def search_transactions(text):
     """Filter the transactions to rows matching the search text."""
     options = Patch()
@@ -397,6 +395,7 @@ def search_transactions(text):
     Input("plaid-label-filter", "value"),
     prevent_initial_call=True,
 )
+@require_login
 def filter_label(label):
     """Filter the transactions to a label, or to unlabeled ones."""
     if not label or label == "all":
@@ -411,6 +410,7 @@ def filter_label(label):
     Input("plaid-tx-grid", "cellValueChanged"),
     prevent_initial_call=True,
 )
+@require_login
 def save_labels(changes):
     """Save edited labels to the database."""
     if not changes:
@@ -425,8 +425,9 @@ def save_labels(changes):
         ]
     )
     try:
-        engine.bulk_update(
-            tx_df=label_df, table_name="transactions_table", where_column="id"
+        engine.update_labels(
+            labels=dict(zip(label_df["id"], label_df["label"], strict=True)),
+            user_id=engine.get_user_id(current_user.get_id()),
         )
     except Exception as e:
         logger.error(f"error updating labels: {e!s}")
@@ -444,6 +445,7 @@ def save_labels(changes):
     running=[(Output("plaid-autolabel", "disabled"), True, False)],
     prevent_initial_call=True,
 )
+@require_login
 def autolabel(_n_clicks, reload):
     """Predict labels for the unlabeled transactions with the trained model."""
     bdgt = budget.Budget(config_path="config.yml", budget=current_user.get_id())
@@ -488,6 +490,7 @@ def autolabel(_n_clicks, reload):
     Input("plaid-button", "n_clicks"),
     prevent_initial_call=True,
 )
+@require_login
 def get_link_token(n_clicks):
     """Get Plaid Link token."""
     if not n_clicks:
@@ -585,6 +588,12 @@ clientside_callback(
 @dash.get_app().server.route("/plaid-webhook", methods=["POST"])
 def receive_plaid_webhook():
     """Receive Plaid webhooks."""
+    # plaid can't login, so check that the request was signed by plaid instead
+    if not plaid.server.verify_webhook(
+        body=request.get_data(), token=request.headers.get("Plaid-Verification")
+    ):
+        return jsonify({"error": "Webhook could not be verified"}), 401
+
     if not request.is_json:
         return jsonify({"error": "Content type must be application/json"}), 400
 
@@ -597,6 +606,7 @@ def receive_plaid_webhook():
 
 
 @dash.get_app().server.route("/plaid-exchange-token", methods=["POST"])
+@require_login
 def exchange_token():
     """Exchange public token for access token."""
     if not request.is_json:
