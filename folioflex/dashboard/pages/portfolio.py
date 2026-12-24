@@ -1,5 +1,6 @@
 """Portfolio dashboard."""
 
+import datetime
 import threading
 import time
 from typing import Callable, Optional
@@ -266,7 +267,7 @@ def create_summary_figure(summary: pd.DataFrame) -> go.Figure:
                 name=name,
                 orientation="h",
                 marker_color=color,
-                text=[f"{v:+.1%}" for v in summary[field]],
+                text=[ui.pct(v, decimals=1) for v in summary[field]],
                 textposition="outside",
                 cliponaxis=False,
                 hovertemplate=f"%{{y}}: %{{x:.2f}}%<extra>{name}</extra>",
@@ -274,7 +275,10 @@ def create_summary_figure(summary: pd.DataFrame) -> go.Figure:
             for name, field, color in bars
         ]
     )
-    values = pd.concat([summary["return_pct"], summary["benchmark_pct"]]) * 100
+    # missing returns are treated as 0 only to size the axis
+    values = (
+        pd.concat([summary["return_pct"], summary["benchmark_pct"]]).fillna(0) * 100
+    )
     low, high = min(values.min(), 0), max(values.max(), 0)
     pad = (high - low) * 0.2
     fig.update_layout(
@@ -388,6 +392,30 @@ TRANSACTION_COLUMNS = [
     ui.number_col("units", "Units", ",.4f"),
     ui.money_col("price", "Price", decimals=2),
     ui.money_col("cost", "Cost", decimals=2, signed=True),
+]
+
+TAX_SUMMARY_COLUMNS = [
+    ui.text_col("portfolio", "Portfolio", pinned="left"),
+    ui.text_col("ticker", "Ticker"),
+    ui.money_col("realized_short", "Realized short", decimals=2, signed=True),
+    ui.money_col("realized_long", "Realized long", decimals=2, signed=True),
+    ui.money_col("realized", "Realized", decimals=2, signed=True),
+    ui.money_col("unrealized_short", "Unrealized short", decimals=2, signed=True),
+    ui.money_col("unrealized_long", "Unrealized long", decimals=2, signed=True),
+    ui.money_col("unrealized", "Unrealized", decimals=2, signed=True),
+]
+
+TAX_LOT_COLUMNS = [
+    ui.text_col("portfolio", "Portfolio", pinned="left"),
+    ui.text_col("ticker", "Ticker"),
+    ui.text_col("status", "Status"),
+    ui.text_col("term", "Term"),
+    ui.text_col("open_date", "Opened"),
+    ui.text_col("close_date", "Closed"),
+    ui.number_col("units", "Units", ",.4f"),
+    ui.money_col("proceeds", "Proceeds / value", decimals=2),
+    ui.money_col("cost_basis", "Cost basis", decimals=2),
+    ui.money_col("gain", "Gain", decimals=2, signed=True),
 ]
 
 
@@ -518,8 +546,64 @@ def layout():
                 ],
                 className="mb-4",
             ),
+            create_tax_card(),
         ],
         fluid=True,
+    )
+
+
+def create_tax_card() -> dbc.Card:
+    """Create the card to generate the tax report, defaulting to this year."""
+    today = datetime.date.today()
+    return dbc.Card(
+        [
+            dbc.CardHeader(html.H4("Tax Report", className="mb-0")),
+            dbc.CardBody(
+                [
+                    dbc.Row(
+                        [
+                            dbc.Col(
+                                dcc.DatePickerRange(
+                                    id="portfolio-tax-dates",
+                                    start_date=datetime.date(today.year, 1, 1),
+                                    end_date=today,
+                                    display_format="YYYY-MM-DD",
+                                ),
+                                width="auto",
+                            ),
+                            dbc.Col(
+                                dcc.Dropdown(
+                                    id="portfolio-tax-select",
+                                    multi=True,
+                                    placeholder="All taxable portfolios",
+                                    style={"minWidth": "250px"},
+                                ),
+                                width="auto",
+                            ),
+                            dbc.Col(
+                                dbc.Button(
+                                    "Generate report",
+                                    id="portfolio-tax-generate",
+                                    size="sm",
+                                ),
+                                width="auto",
+                            ),
+                        ],
+                        align="center",
+                        className="mb-3 g-3",
+                    ),
+                    html.Small(
+                        "Gains use FIFO lots, and long term is held for more than a "
+                        "year. Unrealized is as of the end date. Roth portfolios, "
+                        "wash sales, dividends, and interest are not included.",
+                        className="text-muted",
+                    ),
+                    ui.skeleton(html.Div(id="portfolio-tax-report", className="mt-3")),
+                    dcc.Download(id="portfolio-tax-download"),
+                ]
+            ),
+        ],
+        className="mb-4",
     )
 
 
@@ -598,8 +682,8 @@ def update_portfolio(name, period):
         benchmark_pct = benchmarks["dwrr_pct"].iloc[0]
         benchmark_name = benchmarks.index[0].split("-", 1)[1]
         excess = return_pct - benchmark_pct
-        benchmark_sub = f"{benchmark_name} · portfolio {excess:+.2%} vs benchmark"
-        benchmark_text = f"{benchmark_pct:+.2%}"
+        benchmark_sub = f"{benchmark_name} · portfolio {ui.pct(excess)} vs benchmark"
+        benchmark_text = ui.pct(benchmark_pct)
     else:
         benchmark_text, benchmark_sub = "n/a", ""
     stats = [
@@ -614,10 +698,10 @@ def update_portfolio(name, period):
             f"realized {ui.money(total['realized'], signed=True)}"
         ),
         html.Span(
-            f"{return_pct:+.2%}",
+            ui.pct(return_pct),
             style={"color": POSITIVE_COLOR if return_pct >= 0 else NEGATIVE_COLOR},
         ),
-        f"money-weighted · annualized {total['dwrr_ann_pct']:+.2%}",
+        f"money-weighted · annualized {ui.pct(total['dwrr_ann_pct'])}",
         benchmark_text,
         benchmark_sub,
     ]
@@ -664,3 +748,129 @@ def update_portfolio_graph(name, period, graph_type):
         return go.Figure()
     views = get_portfolio_period(name, period)["views"]
     return create_trend_figure(views, graph_type)
+
+
+@callback(
+    Output("portfolio-tax-select", "options"),
+    Input("portfolio-select", "options"),
+    prevent_initial_call=True,
+)
+def update_tax_options(options):
+    """Update the taxable portfolios once the portfolios are built."""
+    if not options or not current_user.is_authenticated:
+        return []
+    return [p.name for p in get_manager().portfolios if not p.roth]
+
+
+@callback(
+    Output("portfolio-tax-report", "children"),
+    Input("portfolio-tax-generate", "n_clicks"),
+    [
+        dash.State("portfolio-tax-dates", "start_date"),
+        dash.State("portfolio-tax-dates", "end_date"),
+        dash.State("portfolio-tax-select", "value"),
+    ],
+    prevent_initial_call=True,
+)
+def update_tax_report(_n_clicks, start_date, end_date, names):
+    """Generate the tax report for the selected dates and portfolios."""
+    if not current_user.is_authenticated:
+        return dbc.Alert("Please login to continue", color="warning")
+    names = names or None
+    try:
+        manager = get_manager()
+        report = manager.get_tax_report(
+            start_date=start_date, end_date=end_date, portfolios=names
+        )
+        overlaps = manager.get_tax_overlaps(portfolios=names)
+    except Exception as e:
+        logger.exception(f"error building tax report: {e}")
+        return dbc.Alert(f"Could not build the tax report: {e}", color="danger")
+    if report.empty:
+        return dbc.Alert("There are no taxable gains in this period.", color="info")
+
+    summary = pf.summarize_tax_report(report, by=["portfolio", "ticker"])
+    totals = summary.drop(columns=["portfolio", "ticker"]).sum()
+
+    lots = report.sort_values(["status", "close_date", "ticker"])
+    for col in ["open_date", "close_date"]:
+        lots[col] = pd.to_datetime(lots[col]).dt.strftime("%Y-%m-%d")
+
+    children = []
+    if overlaps:
+        pairs = ", ".join(f"{a} and {b}" for a, b in overlaps)
+        children.append(
+            dbc.Alert(
+                f"These portfolios share transactions: {pairs}. Gains may be counted "
+                "twice or include a roth, so select portfolios that don't overlap.",
+                color="warning",
+            )
+        )
+    tiles = [
+        ("Realized", "realized"),
+        ("Realized short term", "realized_short"),
+        ("Realized long term", "realized_long"),
+        ("Unrealized", "unrealized"),
+    ]
+    children += [
+        dbc.Row(
+            [
+                dbc.Col(
+                    dbc.Card(
+                        dbc.CardBody(
+                            [
+                                html.Div(label, className="text-muted small"),
+                                html.H4(
+                                    ui.colored(
+                                        ui.money(totals[field], signed=True),
+                                        totals[field],
+                                    ),
+                                    className="mb-0",
+                                ),
+                            ]
+                        )
+                    ),
+                    xs=6,
+                    lg=3,
+                    className="mb-3",
+                )
+                for label, field in tiles
+            ]
+        ),
+        html.H5("By ticker", className="mt-2"),
+        ui.ag_grid(
+            "portfolio-tax-summary-grid", summary, TAX_SUMMARY_COLUMNS, page_size=15
+        ),
+        dbc.Row(
+            [
+                dbc.Col(html.H5("Lots", className="mb-0")),
+                dbc.Col(
+                    dbc.Button(
+                        "Download CSV",
+                        id="portfolio-tax-csv",
+                        size="sm",
+                        color="secondary",
+                        outline=True,
+                    ),
+                    width="auto",
+                ),
+            ],
+            align="center",
+            className="mt-4 mb-2",
+        ),
+        ui.ag_grid("portfolio-tax-lots-grid", lots, TAX_LOT_COLUMNS, page_size=15),
+    ]
+    return children
+
+
+@callback(
+    Output("portfolio-tax-download", "data"),
+    Input("portfolio-tax-csv", "n_clicks"),
+    dash.State("portfolio-tax-lots-grid", "rowData"),
+    prevent_initial_call=True,
+)
+def download_tax_report(n_clicks, rows):
+    """Download the lots of the generated tax report."""
+    if not n_clicks or not rows:
+        return dash.no_update
+    return dcc.send_data_frame(pd.DataFrame(rows).to_csv, "tax_report.csv", index=False)

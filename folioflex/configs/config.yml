@@ -71,6 +71,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: []
 
   company_a:
@@ -80,6 +81,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: static.other_fields
 
   company_b:
@@ -89,6 +91,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: static.other_fields
 
   static:

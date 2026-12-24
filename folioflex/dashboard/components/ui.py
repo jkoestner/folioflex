@@ -28,8 +28,15 @@ GRID_COLOR = "#adb5bd"
 
 def money(value: float, signed: bool = False) -> str:
     """Format a dollar value, e.g. $1,234 or +$1,234 when signed."""
+    if pd.isna(value):
+        return "n/a"
     sign = "-" if value < 0 else ("+" if signed else "")
     return f"{sign}${abs(value):,.0f}"
+
+
+def pct(value: float, decimals: int = 2) -> str:
+    """Format a signed percentage stored as a fraction, e.g. +1.23%."""
+    return "n/a" if pd.isna(value) else f"{value:+.{decimals}%}"
 
 
 def colored(text: str, value: float) -> html.Span:

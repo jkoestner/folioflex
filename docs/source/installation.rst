@@ -56,6 +56,9 @@ Portfolio
 There are also a number of portfolio specific configurations that are used in the
 performance located in the ``configs\portfolio_demo.yml`` file.
 
+  - ``roth``: Whether the portfolio is a roth account. Roth accounts are left out of the
+    tax report. Defaults to False.
+
 
 
 

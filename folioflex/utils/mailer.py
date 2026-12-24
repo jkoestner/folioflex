@@ -14,6 +14,8 @@ from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
+import pandas as pd
+
 from folioflex.chatbot import providers
 from folioflex.portfolio import heatmap, helper, wrappers
 from folioflex.portfolio.portfolio import Manager, Portfolio
@@ -84,6 +86,26 @@ def send_email(message, subject, email_list, image_list=None):
     except smtplib.SMTPException as e:
         logger.warning(f"Error sending email: {e}")
         return False
+
+
+def format_return(value):
+    """
+    Format a return for the email, noting when it could not be calculated.
+
+    Parameters
+    ----------
+    value : float
+        Return as a fraction, NaN when prices are missing
+
+    Returns
+    -------
+    str
+        The return as a percentage
+
+    """
+    if pd.isna(value):
+        return "unavailable (missing prices)"
+    return f"{value:.2%}"
 
 
 def linkify_urls(text):
@@ -196,7 +218,7 @@ def generate_report(
     message = (
         f"Below is your financial summary as of {today}."
         "<br>"
-        f"The SPY return is {spy_pct:.2%}"
+        f"The SPY return is {format_return(spy_pct)}"
         "<br>"
         "<br>"
     )
@@ -343,7 +365,7 @@ def generate_report(
             "<ul>"
             f"<li>portfolio: {portfolio}</li>"
             f"<li>lookback: {lookback}</li>"
-            f"<li>return: {portfolio_pct:.2%}</li>"
+            f"<li>return: {format_return(portfolio_pct)}</li>"
             "</ul>"
             "<br>"
             "<table style='width:100%;'>"

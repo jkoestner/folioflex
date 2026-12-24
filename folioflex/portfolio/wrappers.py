@@ -760,7 +760,8 @@ class Yahoo:
         Returns
         -------
         change_percent : float
-            the percentage change of the stock over the given number of days
+            the percentage change of the stock over the given number of days, NaN
+            when the price on the start date is missing
 
         """
         # fixing the date to the last valid stock date
@@ -777,9 +778,24 @@ class Yahoo:
 
         data = yf.download(ticker, start=start_date_str, end=end_date_str)
 
-        # Extract the close price from one year ago and the most recent price
-        start_price = data["Close"].iloc[0]
-        end_price = data["Close"].iloc[-1]
+        # yahoo can be missing days, which would compare the wrong prices
+        close = data["Close"].dropna()
+        if close.empty or close.index[0].strftime("%Y-%m-%d") != start_date_str:
+            logger.warning(
+                f"{ticker} is missing a price on {start_date_str}, percent change is "
+                "not calculated"
+            )
+            return float("nan")
+        if len(close) == 1:
+            logger.warning(
+                f"{ticker} is missing prices after {start_date_str}, percent change is "
+                "not calculated"
+            )
+            return float("nan")
+
+        # Extract the close price from the start and the most recent price
+        start_price = close.iloc[0]
+        end_price = close.iloc[-1]
 
         # Calculate the change percentage and make float
         change_percent = (end_price - start_price) / start_price
