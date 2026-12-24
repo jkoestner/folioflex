@@ -19,7 +19,6 @@ on localhost:5555:
    celery -A folioflex.utils.cq flower
 """
 
-
 from celery import Celery
 
 from folioflex.portfolio import portfolio

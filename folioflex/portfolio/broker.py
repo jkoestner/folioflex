@@ -14,7 +14,7 @@ import getpass
 import os
 import re
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Any, List, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -25,6 +25,14 @@ from folioflex.portfolio.wrappers import Yahoo
 from folioflex.utils import config_helper, custom_logger
 
 logger = custom_logger.setup_logging(__name__)
+
+
+def _search(pattern: str, text: str) -> re.Match:
+    """Search for a pattern that has to be in the text."""
+    match = re.search(pattern, text)
+    if match is None:
+        raise ValueError(f"`{pattern}` was not found in `{text}`")
+    return match
 
 
 def ally(
@@ -543,10 +551,10 @@ def ib(
         orig_symbol_pattern = r"^([^\(]+)"
         new_symbol_pattern = r"\(([^,(]+),"
         acquisitions["orig_symbol"] = acquisitions["description"].apply(
-            lambda x: re.search(orig_symbol_pattern, x).group(0)
+            lambda x: _search(orig_symbol_pattern, x).group(0)
         )
         acquisitions["new_symbol"] = acquisitions["description"].apply(
-            lambda x: re.search(new_symbol_pattern, x).group(1)
+            lambda x: _search(new_symbol_pattern, x).group(1)
         )
 
         # remove .OLD from the symbol
@@ -1219,8 +1227,9 @@ class Robinhood:
         self.token_path = (
             Path(token_path) if token_path else DEFAULT_TOKEN_DIR / DEFAULT_TOKEN_FILE
         )
-        self.session = None
-        self.client = None
+        # pyhood objects, set by `login()`
+        self.session: Any = None
+        self.client: Any = None
 
     def login(self, username: Optional[str] = None, timeout: int = 120) -> None:
         """
@@ -1462,8 +1471,8 @@ class Robinhood:
             new = resp.json()
             for kind in ("access_token", "refresh_token"):
                 if new.get(kind):
-                    code = self._revoke(new[kind], kind)
-                    logger.info(f"Revoke new {kind} from check: returned {code}")
+                    revoke_code = self._revoke(new[kind], kind)
+                    logger.info(f"Revoke new {kind} from check: returned {revoke_code}")
         return state
 
     def _require_login(self) -> None:

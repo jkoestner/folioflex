@@ -388,7 +388,7 @@ class Web:
         d_insider = {}
         l_insider_vals = []
         for idx, insider_val in enumerate(
-            soup.findAll("td", {"class": "table__td text-center"})
+            soup.find_all("td", {"class": "table__td text-center"})
         ):
             l_insider_vals.append(insider_val.text.strip())
 
@@ -410,7 +410,7 @@ class Web:
 
         l_names = []
         # get name
-        s_names = soup.findAll("a", {"onclick": "silentTrackPI()"})
+        s_names = soup.find_all("a", {"onclick": "silentTrackPI()"})
         l_names = [s_name.text.strip() for s_name in s_names]
         df_insider["Insider"] = l_names
 
@@ -998,12 +998,11 @@ class KBB:
                 "Only 'trade-in-sell', 'buy-new', and 'buy-used' intents are supported"
             )
             return None
-        try:
+        if match:
             value = int(match.group(1))
             logger.debug(f"url: {url}")
             logger.debug(f"Trade-in value: {value}")
-        except Exception as e:
-            logger.warning(f"Error: {e}")
+        else:
             logger.warning(
                 f"value not found try different parameters and check url: {url}"
             )
@@ -1085,7 +1084,9 @@ class Zillow:
                 break
 
         # log the responses
-        if response.status_code == 200:
+        if response is None:
+            logger.warning("No response was received for the home value")
+        elif response.status_code == 200:
             data = response.json().get("data", {})
             value = data.get("zestimate")
 

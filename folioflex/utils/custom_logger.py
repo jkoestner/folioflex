@@ -205,7 +205,8 @@ def test_logger(level="DEBUG"):
 def is_jupyter():
     """Check if the code is running in a jupyter notebook."""
     try:
-        from IPython import get_ipython
+        # only installed when using notebooks
+        from IPython import get_ipython  # noqa: PLC0415
 
         if "IPKernelApp" not in get_ipython().config:  # pragma: no cover
             return False

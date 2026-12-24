@@ -10,11 +10,7 @@ import yaml
 from folioflex.utils import custom_logger
 
 ROOT_PATH = Path(__file__).resolve().parent.parent.parent
-CONFIG_PATH = (
-    Path(os.getenv("FFX_CONFIG_PATH"))
-    if os.getenv("FFX_CONFIG_PATH")
-    else ROOT_PATH / "folioflex" / "configs"
-)
+CONFIG_PATH = Path(os.getenv("FFX_CONFIG_PATH") or ROOT_PATH / "folioflex" / "configs")
 TESTS_PATH = ROOT_PATH / "tests" / "files"
 LOCAL_TIMEZONE = tzlocal.get_localzone()
 

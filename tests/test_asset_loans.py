@@ -2,7 +2,7 @@
 
 import math
 
-from folioflex.portfolio import assets, loans
+from folioflex.portfolio import loans
 from folioflex.utils import config_helper
 
 config_path = config_helper.ROOT_PATH / "tests" / "files" / "test_config.yml"

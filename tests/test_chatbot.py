@@ -3,7 +3,6 @@
 import os
 
 import g4f
-import openai
 import pytest
 from hugchat import hugchat
 

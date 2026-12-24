@@ -826,7 +826,10 @@ class Engine:
 
         """
         logger.info(f"Deleting {len(plaid_account_ids)} accounts")
-        query = "DELETE FROM accounts_table WHERE plaid_account_id = ANY(:plaid_account_ids)"
+        query = """
+            DELETE FROM accounts_table
+            WHERE plaid_account_id = ANY(:plaid_account_ids)
+        """
         with self.engine.connect() as conn:
             try:
                 conn.execute(sa.text(query), {"plaid_account_ids": plaid_account_ids})
@@ -848,7 +851,10 @@ class Engine:
 
         """
         logger.info(f"Deleting {len(plaid_transaction_ids)} transactions")
-        query = "DELETE FROM transactions_table WHERE plaid_transaction_id = ANY(:plaid_transaction_ids)"
+        query = """
+            DELETE FROM transactions_table
+            WHERE plaid_transaction_id = ANY(:plaid_transaction_ids)
+        """
         with self.engine.connect() as conn:
             try:
                 conn.execute(
@@ -872,7 +878,11 @@ class Engine:
             The cursor for the item.
 
         """
-        query = "UPDATE items SET transactions_cursor = :cursor WHERE plaid_item_id = :item_id"
+        query = """
+            UPDATE items
+            SET transactions_cursor = :cursor
+            WHERE plaid_item_id = :item_id
+        """
         with self.engine.connect() as conn:
             try:
                 conn.execute(sa.text(query), {"item_id": item_id, "cursor": cursor})
@@ -936,7 +946,7 @@ class Engine:
             pool_pre_ping=True,  # Enables connection health checks
             pool_recycle=3600,  # Recycle connections after 1 hour
             pool_size=3,  # Maximum number of connections to keep
-            max_overflow=3,  # Maximum number of connections that can be created beyond pool_size
+            max_overflow=3,  # Maximum number of connections beyond pool_size
         )
         logger.info(f"Connected to database: {db_name}")
 

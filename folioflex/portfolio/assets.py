@@ -173,9 +173,10 @@ def get_asset_dfs(
     query = "SELECT date, asset, value FROM ffx_assets"
     query_params = {}
     if user:
-        user_assets = config_helper.get_config_options(
-            config_path, "assets", "users"
-        ).get(user) or []
+        user_assets = (
+            config_helper.get_config_options(config_path, "assets", "users").get(user)
+            or []
+        )
         query += " WHERE asset = ANY(:assets)"
         query_params["assets"] = list(user_assets)
     with engine.engine.connect() as conn:

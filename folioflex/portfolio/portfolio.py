@@ -26,6 +26,7 @@ import os
 from collections import deque
 from io import StringIO
 from itertools import combinations
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import numpy as np
@@ -107,7 +108,7 @@ class Portfolio:
 
     def __init__(
         self,
-        config_path: str,
+        config_path: Union[str, Path],
         portfolio: str,
         shared_data: Optional[SharedData] = None,
     ) -> None:
@@ -398,7 +399,7 @@ class Portfolio:
         # avoids leaving a lot open from rounding in the units
         tolerance = 1e-6
         closed_lots = []
-        open_lots = deque()
+        open_lots: deque[dict] = deque()
 
         for tx in ticker_tx.itertuples():
             units = tx.units
@@ -1058,7 +1059,11 @@ class Portfolio:
             return wrapper.stock_history(tickers=tickers, min_year=self._min_year)
 
         shared = self._shared
-        if shared.price_history is None or self._min_year < shared.price_min_year:
+        if (
+            shared.price_history is None
+            or shared.price_min_year is None
+            or self._min_year < shared.price_min_year
+        ):
             shared.price_history = wrapper.stock_history(
                 tickers=tickers, min_year=self._min_year
             )
@@ -1790,9 +1795,9 @@ class Portfolio:
         # makes sure that ticker had transactions both negative
         # and positive to calculate return
         dwrr_return_pct = np.nan
-        dwrr_ann_return_pct = np.nan
+        dwrr_ann_return_pct: Optional[float] = np.nan
         dwrr_div_return_pct = np.nan
-        dwrr_div_ann_return_pct = np.nan
+        dwrr_div_ann_return_pct: Optional[float] = np.nan
         mdrr_return_pct = np.nan
         mdrr_ann_return_pct = np.nan
         if tx_hist_df.loc[tx_hist_df["ticker"] == ticker, "return"].isna().all():
@@ -1916,7 +1921,7 @@ class Portfolio:
             else:
                 mdrr_ann_return_pct = (1 + mdrr_return_pct) ** (365 / days) - 1
 
-        return_dict = {}
+        return_dict: Dict[str, Any] = {}
         return_dict["dwrr_return_pct"] = dwrr_return_pct
         return_dict["dwrr_ann_return_pct"] = dwrr_ann_return_pct
         return_dict["div_dwrr_return_pct"] = dwrr_div_return_pct
@@ -2136,7 +2141,7 @@ class Manager:
 
     def __init__(
         self,
-        config_path: str,
+        config_path: Union[str, Path],
         portfolios: Optional[List[str]] = None,
     ) -> None:
         """Initialize the Manager class."""
@@ -2503,12 +2508,12 @@ def _get_tax_dates(
     end_date: Optional[Union[str, datetime.date]],
 ) -> tuple:
     """Get the dates of a tax report, which defaults to the current year."""
-    end_date = pd.Timestamp(end_date or datetime.date.today())
-    start_date = pd.Timestamp(start_date or datetime.date(end_date.year, 1, 1))
-    if start_date > end_date:
-        raise ValueError(f"start date {start_date} is after end date {end_date}")
+    end = pd.Timestamp(end_date or datetime.date.today())
+    start = pd.Timestamp(start_date or datetime.date(end.year, 1, 1))
+    if start > end:
+        raise ValueError(f"start date {start} is after end date {end}")
 
-    return start_date, end_date
+    return start, end
 
 
 def _create_tax_lot(

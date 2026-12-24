@@ -489,12 +489,12 @@ class Budget:
 
         # identify subscriptions
         subscriptions = []
-        for name, group in grouped_df:
-            if len(group) < min_transactions:
+        for name, name_df in grouped_df:
+            if len(name_df) < min_transactions:
                 continue
 
             # get_transactions returns newest first, so sort before diffing
-            group = group.sort_values("date")
+            group = name_df.sort_values("date")
 
             # calculating the intervals and ensure they are regular
             intervals = group["date"].diff().dropna().dt.days

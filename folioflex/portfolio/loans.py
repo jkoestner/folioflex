@@ -97,9 +97,10 @@ def get_loan_df(
 
     # filter by user
     if user:
-        user_loans = config_helper.get_config_options(
-            config_path, "loans", "users"
-        ).get(user) or []
+        user_loans = (
+            config_helper.get_config_options(config_path, "loans", "users").get(user)
+            or []
+        )
         loan_df = loan_df[loan_df["loan"].isin([*user_loans, "credit card"])]
 
     # sort and total
@@ -171,8 +172,7 @@ def get_payments_left(
     # checks
     if interest_rate >= 1:
         logger.error(
-            "The interest rate should be less than 1 and be written as "
-            "as percentage."
+            "The interest rate should be less than 1 and be written as a percentage."
         )
         return None
 
@@ -226,8 +226,7 @@ def get_payment_amount(
     # checks
     if interest_rate >= 1:
         logger.error(
-            "The interest rate should be less than 1 and be written as "
-            "as percentage."
+            "The interest rate should be less than 1 and be written as a percentage."
         )
         return None
 
@@ -325,7 +324,7 @@ def get_interest(
 
 def get_total_paid(
     current_loan: float, interest_rate: float, payments_left: float
-) -> float:
+) -> Optional[float]:
     """
     Get the total amount paid at the end of the loan.
 
@@ -341,7 +340,7 @@ def get_total_paid(
     Returns
     -------
     total_paid : float
-        The total amount paid at the end of the loan.
+        The total amount paid at the end of the loan, None if the rate is not valid.
 
     References
     ----------
@@ -353,6 +352,8 @@ def get_total_paid(
         payments_left=payments_left,
         interest_rate=interest_rate,
     )
+    if payment_amount is None:
+        return None
     total_paid = payment_amount * payments_left
 
     return total_paid

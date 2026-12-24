@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import jwt
 import pandas as pd
@@ -119,7 +119,7 @@ def verify_webhook(body: bytes, token: Optional[str]) -> bool:
     return True
 
 
-def handle_plaid_webhooks(webhook_data: dict) -> dict:
+def handle_plaid_webhooks(webhook_data: dict[str, Any]) -> str:
     """
     Handle Plaid webhook data.
 
@@ -143,12 +143,9 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         The response from the webhook.
 
     """
-    # initialize dict
-    updated_data = {"added": [], "modified": [], "removed": []}
-
     # get the webhook data
     webhook_code = webhook_data.get("webhook_code")
-    plaid_item_id = webhook_data.get("item_id")
+    plaid_item_id = webhook_data.get("item_id", "")
 
     # connect to database to get the item info to process
     engine = database.Engine(config_path="config.yml")
@@ -158,12 +155,14 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
 
     # update database with new transactions and cursor if available
     if webhook_code == "SYNC_UPDATES_AVAILABLE":
+        if not access_token:
+            raise ValueError(f"The plaid item `{plaid_item_id}` is not in the database")
         # update transactions
         transactions = transactions_sync(access_token, cursor)
-        added = format_transactions(transactions.get("added"))
-        modified = format_transactions(transactions.get("modified"))
-        removed = transactions.get("removed")
-        new_cursor = transactions.get("next_cursor")
+        added = format_transactions(transactions["added"])
+        modified = format_transactions(transactions["modified"])
+        removed = transactions["removed"]
+        new_cursor = transactions["next_cursor"]
         if added:
             engine.add_transactions(added)
         if modified:
@@ -171,7 +170,9 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         if removed:
             removed_ids = [tx.get("transaction_id") for tx in removed]
             engine.delete_transactions(removed_ids)
-        if new_cursor != cursor:
+        # there is no cursor when plaid returns an error, keep the last one so that
+        # the next sync doesn't start over
+        if new_cursor and new_cursor != cursor:
             engine.update_item_cursor(plaid_item_id, new_cursor)
         updated_data = {
             "added": len(added),
@@ -185,7 +186,7 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         response = f"{webhook_code}: {plaid_item_id} - {updated_data}"
     elif webhook_code == "TRANSACTIONS_REMOVED":
         # delete transactions
-        removed_transactions = webhook_data.get("removed_transactions")
+        removed_transactions = webhook_data.get("removed_transactions", [])
         engine.delete_transactions(removed_transactions)
         response = f"{webhook_code}: removed {len(removed_transactions)} transactions"
     elif webhook_code == "WEBHOOK_UPDATE_ACKNOWLEDGED":
@@ -198,7 +199,7 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
     return response
 
 
-def handle_plaid_maintenance(user_data: dict) -> None:
+def handle_plaid_maintenance(user_data: dict[str, Any]) -> None:
     """
     Handle plaid maintenance.
 
@@ -217,7 +218,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
     """
     # get the user data
     maintenance_code = user_data.get("maintenance_code")
-    details = user_data.get("details")
+    details = user_data.get("details", {})
 
     # connect to database
     engine = database.Engine(config_path="config.yml")
@@ -226,7 +227,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
     if maintenance_code == "DELETE_ITEM":
         item_info = get_item_info(access_token=details["access_token"])
         if item_info.get("item") is None:
-            logger.warning(f"{item_info.get("error_code")}")
+            logger.warning(f"{item_info.get('error_code')}")
             return
         logger.info("Deleting item")
 
@@ -253,7 +254,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
 
 def create_link_token(
     username: str, webhook: Optional[str] = None, redirect_uri: Optional[str] = None
-) -> dict:
+) -> requests.Response:
     """
     Create a link token for a user.
 
@@ -270,8 +271,8 @@ def create_link_token(
 
     Returns
     -------
-    response : json
-        The link token for the user.
+    response : requests.Response
+        The response with the link token for the user.
 
     """
     logger.info(f"Creating link token for user: `{username}`")
@@ -299,7 +300,7 @@ def create_link_token(
     return response
 
 
-def exchange_public_token(public_token: str) -> dict:
+def exchange_public_token(public_token: str) -> requests.Response:
     """
     Exchange a public token for an access token.
 
@@ -312,8 +313,8 @@ def exchange_public_token(public_token: str) -> dict:
 
     Returns
     -------
-    response : json
-        The access token for the public token.
+    response : requests.Response
+        The response with the access token for the public token.
 
     """
     data = {
@@ -361,7 +362,7 @@ def transactions_sync(access_token: str, cursor: Optional[str] = None) -> dict:
     logger.info("Fetching transactions")
 
     # initialize dictionary
-    transactions = {
+    transactions: dict[str, Any] = {
         "accounts": [],
         "added": [],
         "modified": [],
