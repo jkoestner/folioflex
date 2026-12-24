@@ -6,11 +6,16 @@
 
 **Enhancements**
 - add in RobinHood class using pyhood to authenticate, get account, get trades
-- upgrade
+- streamline the ui to cache results and cleaner look
+- add in tax report for realized gains
+- add in tightened auth on website
 
 **Documentation**
+- update packages
 
 **Bug Fixes**
+- fix kbb wrapper, which now uses seleniumbase
+- add exception handling to mailer to avoid incorrect prices
 
 ## [v1.5.1](https://github.com/jkoestner/folioflex/tree/v1.5.1)
 
