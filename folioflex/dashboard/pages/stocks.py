@@ -378,7 +378,9 @@ def insider_table(insiders: Optional[pd.DataFrame]):
     if insiders is None or insiders.empty:
         return html.Div("No insider transactions found.", className="text-muted")
     insiders = insiders.assign(date=insiders["date"].dt.strftime("%Y-%m-%d"))
-    return ui.ag_grid("stock-insider-grid", insiders, INSIDER_COLUMNS, page_size=15)
+    return ui.ag_grid(
+        "stock-insider-grid", insiders, INSIDER_COLUMNS, page_size=ui.PAGE_SIZE
+    )
 
 
 #   _                            _
@@ -512,7 +514,7 @@ def update_movers(_):
         "stock-movers-grid",
         movers,
         MOVER_COLUMNS,
-        page_size=25,
+        page_size=ui.PAGE_SIZE,
         getRowId="params.data.symbol",
     )
 

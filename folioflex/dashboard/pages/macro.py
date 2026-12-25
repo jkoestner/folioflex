@@ -265,7 +265,7 @@ def calendar_grid(calendar: pd.DataFrame, importance: str):
             {"field": "unit", "hide": True},
             {"field": "comment", "hide": True},
         ],
-        page_size=25,
+        page_size=ui.PAGE_SIZE,
         getRowStyle={
             "styleConditions": [
                 {

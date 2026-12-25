@@ -176,6 +176,10 @@ def grid_rows(rows: pd.DataFrame, columns: list) -> list[dict]:
     return rows.astype(object).where(rows.notna(), None).to_dict("records")
 
 
+# rows per page of a grid, which has to be one of the options of ag grid: 20, 50, 100
+PAGE_SIZE = 20
+
+
 def ag_grid(
     grid_id: str, rows: pd.DataFrame, columns: list, page_size: int = 0, **kwargs
 ) -> dag.AgGrid:
@@ -183,7 +187,8 @@ def ag_grid(
     Create a styled AG Grid that sizes to its rows.
 
     Only the fields in `columns` are sent to the browser, with missing values as
-    null so the data is valid JSON. Other keyword arguments are passed to the grid.
+    null so the data is valid JSON. A `page_size` of 0 shows every row on one page.
+    Other keyword arguments are passed to the grid.
     """
     options = {"domLayout": "autoHeight", "animateRows": False}
     if page_size:

@@ -36,6 +36,7 @@ TREND_MONTHS = 24
 PACE_AVG_MONTHS = 3
 
 INCOME_LABEL = "income"
+SUBSCRIPTION_LABEL = "subscription"
 INCOME_COLOR = ui.POSITIVE_COLOR
 EXPENSE_COLOR = ui.NEGATIVE_COLOR
 SPENT_COLOR = ui.PRIMARY_COLOR
@@ -127,6 +128,41 @@ def monthly_cashflow(tx_df: pd.DataFrame, months: int) -> pd.DataFrame:
     ).fillna(0)
     cashflow["net"] = cashflow["income"] - cashflow["expenses"]
     return cashflow.sort_index().tail(months)
+
+
+def labeled_subscriptions(tx_df: pd.DataFrame, year: int) -> pd.DataFrame:
+    """
+    Get the charges labeled as a subscription in a year, a row per description.
+
+    Parameters
+    ----------
+    tx_df : DataFrame
+        the processed transactions
+    year : int
+        the year to get the charges of
+
+    Returns
+    -------
+    subscriptions : DataFrame
+        the description, charges, average, total, and last_date of each
+        subscription, with the highest total first
+
+    """
+    labeled_df = tx_df[
+        (tx_df["label"] == SUBSCRIPTION_LABEL) & (tx_df["date"].dt.year == year)
+    ]
+    return (
+        labeled_df.groupby("name")
+        .agg(
+            charges=("amount", "size"),
+            average=("amount", "mean"),
+            total=("amount", "sum"),
+            last_date=("date", "max"),
+        )
+        .rename_axis("description")
+        .reset_index()
+        .sort_values("total", ascending=False)
+    )
 
 
 def month_label(month: str) -> str:
@@ -426,6 +462,14 @@ SUBSCRIPTION_COLUMNS = [
     ui.text_col("Active", "Active"),
 ]
 
+LABELED_COLUMNS = [
+    ui.text_col("description", "Description", minWidth=220),
+    ui.number_col("charges", "Charges", ",.0f"),
+    ui.money_col("average", "Average", decimals=2),
+    ui.money_col("total", "Total", decimals=2),
+    ui.text_col("last_date", "Last charge"),
+]
+
 ASSET_COLUMNS = [
     ui.text_col("asset", "Asset"),
     ui.money_col("value", "Value"),
@@ -446,7 +490,7 @@ def tx_table(grid_id: str, tx_df: pd.DataFrame):
     """Create a transactions grid."""
     tx_df = tx_df.copy()
     tx_df["date"] = tx_df["date"].dt.strftime("%Y-%m-%d")
-    return ui.ag_grid(grid_id, tx_df, TX_COLUMNS, page_size=15)
+    return ui.ag_grid(grid_id, tx_df, TX_COLUMNS, page_size=ui.PAGE_SIZE)
 
 
 #   _                            _
@@ -532,6 +576,7 @@ def _trends_tab() -> list:
 
 
 def _subscriptions_tab() -> list:
+    year = str(pd.Timestamp.now().year)
     return [
         dbc.Row(
             [
@@ -546,6 +591,21 @@ def _subscriptions_tab() -> list:
                 id="budget-subscription-active",
                 label="Active only",
                 checked=True,
+            ),
+        ),
+        ui.card(
+            "Labeled",
+            [
+                html.Small(id="budget-labeled-sub", className="text-muted"),
+                ui.skeleton(html.Div(id="budget-labeled-table")),
+            ],
+            header_right=dmc.Select(
+                id="budget-labeled-year",
+                data=[year],
+                value=year,
+                size="xs",
+                allowDeselect=False,
+                w=100,
             ),
         ),
     ]
@@ -942,7 +1002,42 @@ def update_subscriptions(tab, active_only):
         ui.money(active["monthly_cost"].sum()),
         f"{ui.money(active['monthly_cost'].sum() * 12)} per year",
         ui.ag_grid(
-            "budget-subscription-grid", subs, SUBSCRIPTION_COLUMNS, page_size=15
+            "budget-subscription-grid",
+            subs,
+            SUBSCRIPTION_COLUMNS,
+            page_size=ui.PAGE_SIZE,
+        ),
+    ]
+
+
+@callback(
+    [
+        Output("budget-labeled-year", "data"),
+        Output("budget-labeled-sub", "children"),
+        Output("budget-labeled-table", "children"),
+    ],
+    [
+        Input("budget-tabs", "value"),
+        Input("budget-labeled-year", "value"),
+    ],
+)
+@require_login
+def update_labeled_subscriptions(tab, year):
+    """Update the charges labeled as a subscription in the selected year."""
+    _require_open("subscriptions", tab)
+    tx_df = get_tx(get_budget())
+    dates = tx_df.loc[tx_df["label"] == SUBSCRIPTION_LABEL, "date"]
+    # the current year is the default, so keep it when it has no charges yet
+    years = sorted({*dates.dt.year, pd.Timestamp.now().year}, reverse=True)
+
+    subs = labeled_subscriptions(tx_df, int(year))
+    total = ui.money(subs["total"].sum())
+    subs["last_date"] = subs["last_date"].dt.strftime("%Y-%m-%d")
+    return [
+        [str(y) for y in years],
+        f"{total} across {len(subs)} subscriptions labeled “{SUBSCRIPTION_LABEL}”",
+        ui.ag_grid(
+            "budget-labeled-grid", subs, LABELED_COLUMNS, page_size=ui.PAGE_SIZE
         ),
     ]
 

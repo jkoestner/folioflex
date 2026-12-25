@@ -339,3 +339,69 @@ def test_save_labels_when_logged_in(client, monkeypatch):
     assert response.status_code == 200
     assert "Saved" in response.get_data(as_text=True)
     assert saved == [({100: "gas"}, 7)]
+
+
+def test_labeled_subscriptions(client, monkeypatch):
+    """The labeled subscriptions are of the selected year, a row per description."""
+    callback = next(
+        c
+        for c in private_callbacks(client).values()
+        if inspect.unwrap(c).__name__ == "update_labeled_subscriptions"
+    )
+    this_year = pd.Timestamp.now().year
+    tx_df = pd.DataFrame(
+        [
+            (f"{this_year}-01-05", "music", 10.0, "subscription"),
+            (f"{this_year}-01-20", "video", 50.0, "subscription"),
+            (f"{this_year}-02-05", "music", 12.0, "subscription"),
+            (f"{this_year}-02-06", "store", 99.0, "groceries"),
+            ("2020-03-01", "news", 5.0, "subscription"),
+        ],
+        columns=["date", "name", "amount", "label"],
+    ).assign(date=lambda df: pd.to_datetime(df["date"]))
+    func = inspect.unwrap(callback)
+    monkeypatch.setitem(func.__globals__, "get_budget", lambda: None)
+    monkeypatch.setitem(func.__globals__, "get_tx", lambda _: tx_df)
+    dep = next(
+        d
+        for d in client.get("/_dash-dependencies", base_url=HTTPS).get_json()
+        if "budget-labeled-table.children" in d["output"]
+    )
+    names = dep["output"].strip(".").split("...")
+
+    def rows(year):
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": dep["output"],
+                "outputs": [
+                    dict(zip(("id", "property"), n.rsplit(".", 1), strict=True))
+                    for n in names
+                ],
+                "inputs": [
+                    {**i, "value": v}
+                    for i, v in zip(
+                        dep["inputs"], ["subscriptions", str(year)], strict=True
+                    )
+                ],
+                "changedPropIds": [],
+            },
+            base_url=HTTPS,
+        )
+        assert response.status_code == 200
+        result = response.get_json()["response"]
+        assert result["budget-labeled-year"]["data"] == [str(this_year), "2020"]
+        return result["budget-labeled-table"]["children"]["props"]["rowData"]
+
+    login(client)
+    current = rows(this_year)
+    assert [r["description"] for r in current] == ["video", "music"]
+    assert current[1] == {
+        "description": "music",
+        "charges": 2,
+        "average": 11.0,
+        "total": 22.0,
+        "last_date": f"{this_year}-02-05",
+    }
+    assert [r["description"] for r in rows(2020)] == ["news"]
+    assert rows(2019) == []

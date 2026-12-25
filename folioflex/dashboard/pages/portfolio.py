@@ -727,12 +727,17 @@ def update_portfolio(name, period):
 
     return [
         *stats,
-        ui.ag_grid("portfolio-holdings-grid", holdings, HOLDINGS_COLUMNS, page_size=15),
+        ui.ag_grid(
+            "portfolio-holdings-grid",
+            holdings,
+            HOLDINGS_COLUMNS,
+            page_size=ui.PAGE_SIZE,
+        ),
         ui.ag_grid(
             "portfolio-transactions-grid",
             transactions,
             TRANSACTION_COLUMNS,
-            page_size=15,
+            page_size=ui.PAGE_SIZE,
         ),
     ]
 
@@ -843,7 +848,10 @@ def update_tax_report(_n_clicks, start_date, end_date, names):
         ),
         html.H5("By ticker", className="mt-2"),
         ui.ag_grid(
-            "portfolio-tax-summary-grid", summary, TAX_SUMMARY_COLUMNS, page_size=15
+            "portfolio-tax-summary-grid",
+            summary,
+            TAX_SUMMARY_COLUMNS,
+            page_size=ui.PAGE_SIZE,
         ),
         dbc.Row(
             [
@@ -862,7 +870,9 @@ def update_tax_report(_n_clicks, start_date, end_date, names):
             align="center",
             className="mt-4 mb-2",
         ),
-        ui.ag_grid("portfolio-tax-lots-grid", lots, TAX_LOT_COLUMNS, page_size=15),
+        ui.ag_grid(
+            "portfolio-tax-lots-grid", lots, TAX_LOT_COLUMNS, page_size=ui.PAGE_SIZE
+        ),
     ]
     return children
 
