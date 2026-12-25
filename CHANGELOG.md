@@ -1,11 +1,10 @@
 # Changelog
 
-## [v1.5.2](https://github.com/jkoestner/folioflex/tree/v1.5.2)
+## [v1.5.3](https://github.com/jkoestner/folioflex/tree/v1.5.3)
 
-[Full Changelog](https://github.com/jkoestner/folioflex/compare/v1.5.1...v1.5.2)
+[Full Changelog](https://github.com/jkoestner/folioflex/compare/v1.5.2...v1.5.3)
 
 **Enhancements**
-- add in RobinHood class using pyhood to authenticate, get account, get trades
 - streamline the ui to cache results and cleaner look
 - tax report page for realized gains
 - tigthen security and auth on website
@@ -17,6 +16,18 @@
 **Bug Fixes**
 - fix kbb wrapper, which now uses seleniumbase
 - add exception handling to mailer to avoid incorrect prices
+
+## [v1.5.2](https://github.com/jkoestner/folioflex/tree/v1.5.2)
+
+[Full Changelog](https://github.com/jkoestner/folioflex/compare/v1.5.1...v1.5.2)
+
+**Enhancements**
+- add in RobinHood class using pyhood to authenticate, get account, get trades
+- upgrade
+
+**Documentation**
+
+**Bug Fixes**
 
 ## [v1.5.1](https://github.com/jkoestner/folioflex/tree/v1.5.1)
 
