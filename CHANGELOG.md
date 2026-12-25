@@ -7,8 +7,9 @@
 **Enhancements**
 - add in RobinHood class using pyhood to authenticate, get account, get trades
 - streamline the ui to cache results and cleaner look
-- add in tax report for realized gains
-- add in tightened auth on website
+- tax report page for realized gains
+- tigthen security and auth on website
+- add labeled subscribed list to the subscriber page 
 
 **Documentation**
 - update packages
