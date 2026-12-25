@@ -3,7 +3,7 @@
 import dash
 import dash_bootstrap_components as dbc
 from dash import dcc, html
-from flask_login import current_user, logout_user
+from flask_login import current_user
 
 dash.register_page(__name__)
 
@@ -16,9 +16,16 @@ dash.register_page(__name__)
 
 
 def layout():
-    """Create layout for the logout page."""
+    """Create layout for the logout page, logging out is a post to `/logout`."""
     if current_user.is_authenticated:
-        logout_user()
+        return dbc.Container(
+            html.Form(
+                dbc.Button("Logout", type="submit", color="primary"),
+                action="/logout",
+                method="post",
+                className="text-center mt-5",
+            )
+        )
     return html.Div(
         [
             # Hidden stores that will be cleared

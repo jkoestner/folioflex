@@ -10,11 +10,7 @@ import yaml
 from folioflex.utils import custom_logger
 
 ROOT_PATH = Path(__file__).resolve().parent.parent.parent
-CONFIG_PATH = (
-    Path(os.getenv("FFX_CONFIG_PATH"))
-    if os.getenv("FFX_CONFIG_PATH")
-    else ROOT_PATH / "folioflex" / "configs"
-)
+CONFIG_PATH = Path(os.getenv("FFX_CONFIG_PATH") or ROOT_PATH / "folioflex" / "configs")
 TESTS_PATH = ROOT_PATH / "tests" / "files"
 LOCAL_TIMEZONE = tzlocal.get_localzone()
 
@@ -173,6 +169,14 @@ config_file = os.path.join(CONFIG_PATH, "config.yml")
 _credentials_config = get_config_options(config_file, "config", "credentials")
 USERNAME_PASSWORDS = _credentials_config.get("username_passwords", None)
 
+# dashboard
+_dashboard_config = get_config_options(config_file, "config", "dashboard")
+SECRET_KEY = _dashboard_config.get("secret_key", None)
+DEBUG = _dashboard_config.get("debug", False)
+COOKIE_SECURE = _dashboard_config.get("cookie_secure", True)
+SESSION_HOURS = _dashboard_config.get("session_hours", 12)
+PROXY_HOPS = _dashboard_config.get("proxy_hops", 0)
+
 # apis
 _api_config = get_config_options(config_file, "config", "api")
 FRED_API = _api_config.get("fred_api", None)
@@ -187,6 +191,7 @@ _gpt_config = get_config_options(config_file, "config", "gpt")
 HUGCHAT_LOGIN = _gpt_config.get("hugchat_login", None)
 HUGCHAT_PASSWORD = _gpt_config.get("hugchat_password", None)
 OPENAI_API_KEY = _gpt_config.get("openai_api_key", None)
+OPENAI_MODEL = _gpt_config.get("openai_model", None)
 BROWSER_LOCATION = _gpt_config.get("browser_location", None)
 BROWSER_EXTENSION = _gpt_config.get("browser_extension", None)
 

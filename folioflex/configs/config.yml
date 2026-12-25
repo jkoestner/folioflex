@@ -17,8 +17,21 @@
 
 config:
   credentials:
-    ffx_username: folioflex
-    ffx_password: strongpassword
+    # logins of the private pages, None locks them. to add users use a mapping:
+    #   username_passwords:
+    #     my_username: a-long-unique-password
+    username_passwords: None
+  dashboard:
+    # signs the login cookies, keep it private. when None a random key is used and
+    # restarting logs everyone out. to generate one:
+    #   python -c "import secrets; print(secrets.token_hex(32))"
+    secret_key: None
+    debug: False # use the debugger when running locally
+    cookie_secure: True # only send cookies over https, False for local http
+    session_hours: 12 # hours until a login expires
+    # number of reverse proxies whose headers can be trusted. set to 1 behind a proxy,
+    # otherwise all visitors share one login limit
+    proxy_hops: 0
   api:
     fred_api: None
     scrapingbee_api: None
@@ -29,6 +42,7 @@ config:
     hugchat_login: None
     hugchat_password: None
     openai_api_key: None
+    openai_model: None
     browser_location: None
     browser_extension: None
   other:
@@ -70,6 +84,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: []
 
   company_a:
@@ -79,6 +94,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: static.other_fields
 
   company_b:
@@ -88,6 +104,7 @@ investments:
     funds: static.funds
     delisted: static.delisted
     benchmarks: ["IVV"] # benchmarks to compare against
+    roth: False # roth accounts are left out of the tax report
     other_fields: static.other_fields
 
   static:

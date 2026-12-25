@@ -7,9 +7,13 @@ https://plaid.com/docs/api/
 
 """
 
+import hashlib
+import hmac
 import json
-from typing import Optional
+import time
+from typing import Any, Optional
 
+import jwt
 import pandas as pd
 import requests
 
@@ -23,8 +27,99 @@ headers = {
 }
 plaid_env = config_helper.PLAID_ENV
 
+# seconds a signed webhook is accepted for, as recommended by plaid
+WEBHOOK_MAX_AGE = 5 * 60
 
-def handle_plaid_webhooks(webhook_data: dict) -> dict:
+# seconds to reuse a webhook key, so that expired keys are noticed
+WEBHOOK_KEY_TTL = 60 * 60
+_webhook_keys: dict[str, tuple[float, jwt.PyJWK]] = {}
+
+
+def get_webhook_key(key_id: str) -> jwt.PyJWK:
+    """
+    Get the public key that plaid signed a webhook with.
+
+    https://plaid.com/docs/api/webhooks/webhook-verification/
+
+    Parameters
+    ----------
+    key_id : str
+        The key id from the header of the webhook token.
+
+    Returns
+    -------
+    key : jwt.PyJWK
+        The public key.
+
+    """
+    cached = _webhook_keys.get(key_id)
+    if cached and time.monotonic() - cached[0] < WEBHOOK_KEY_TTL:
+        return cached[1]
+
+    response = requests.post(
+        f"https://{plaid_env}.plaid.com/webhook_verification_key/get",
+        headers=headers,
+        json={
+            "client_id": config_helper.PLAID_CLIENT_ID,
+            "secret": config_helper.PLAID_SECRET,
+            "key_id": key_id,
+        },
+        timeout=10,
+    )
+    response.raise_for_status()
+    jwk = response.json()["key"]
+    if jwk.get("expired_at") is not None:
+        raise ValueError("the webhook key has expired")
+    key = jwt.PyJWK.from_dict(jwk, algorithm="ES256")
+    _webhook_keys[key_id] = (time.monotonic(), key)
+    return key
+
+
+def verify_webhook(body: bytes, token: Optional[str]) -> bool:
+    """
+    Verify that a webhook was signed by plaid, is recent, and was not modified.
+
+    https://plaid.com/docs/api/webhooks/webhook-verification/
+
+    Parameters
+    ----------
+    body : bytes
+        The raw body of the request.
+    token : str
+        The value of the `Plaid-Verification` header.
+
+    Returns
+    -------
+    verified : bool
+        Whether the webhook can be trusted.
+
+    """
+    if not token:
+        logger.warning("Rejected a webhook without a verification token")
+        return False
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "ES256":
+            raise ValueError("unexpected signing algorithm")
+        claims = jwt.decode(
+            token,
+            key=get_webhook_key(header["kid"]).key,
+            algorithms=["ES256"],
+            options={"require": ["iat"]},
+            leeway=30,  # allow the clocks to differ
+        )
+        if time.time() - claims["iat"] > WEBHOOK_MAX_AGE:
+            raise ValueError("the webhook is too old")
+        body_hash = hashlib.sha256(body).hexdigest()
+        if not hmac.compare_digest(body_hash, claims["request_body_sha256"]):
+            raise ValueError("the body does not match the signature")
+    except (jwt.PyJWTError, requests.RequestException, KeyError, ValueError) as e:
+        logger.warning(f"Rejected a webhook: {type(e).__name__}: {e}")
+        return False
+    return True
+
+
+def handle_plaid_webhooks(webhook_data: dict[str, Any]) -> str:
     """
     Handle Plaid webhook data.
 
@@ -48,12 +143,9 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         The response from the webhook.
 
     """
-    # initialize dict
-    updated_data = {"added": [], "modified": [], "removed": []}
-
     # get the webhook data
     webhook_code = webhook_data.get("webhook_code")
-    plaid_item_id = webhook_data.get("item_id")
+    plaid_item_id = webhook_data.get("item_id", "")
 
     # connect to database to get the item info to process
     engine = database.Engine(config_path="config.yml")
@@ -63,12 +155,14 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
 
     # update database with new transactions and cursor if available
     if webhook_code == "SYNC_UPDATES_AVAILABLE":
+        if not access_token:
+            raise ValueError(f"The plaid item `{plaid_item_id}` is not in the database")
         # update transactions
         transactions = transactions_sync(access_token, cursor)
-        added = format_transactions(transactions.get("added"))
-        modified = format_transactions(transactions.get("modified"))
-        removed = transactions.get("removed")
-        new_cursor = transactions.get("next_cursor")
+        added = format_transactions(transactions["added"])
+        modified = format_transactions(transactions["modified"])
+        removed = transactions["removed"]
+        new_cursor = transactions["next_cursor"]
         if added:
             engine.add_transactions(added)
         if modified:
@@ -76,7 +170,9 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         if removed:
             removed_ids = [tx.get("transaction_id") for tx in removed]
             engine.delete_transactions(removed_ids)
-        if new_cursor != cursor:
+        # there is no cursor when plaid returns an error, keep the last one so that
+        # the next sync doesn't start over
+        if new_cursor and new_cursor != cursor:
             engine.update_item_cursor(plaid_item_id, new_cursor)
         updated_data = {
             "added": len(added),
@@ -90,7 +186,7 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
         response = f"{webhook_code}: {plaid_item_id} - {updated_data}"
     elif webhook_code == "TRANSACTIONS_REMOVED":
         # delete transactions
-        removed_transactions = webhook_data.get("removed_transactions")
+        removed_transactions = webhook_data.get("removed_transactions", [])
         engine.delete_transactions(removed_transactions)
         response = f"{webhook_code}: removed {len(removed_transactions)} transactions"
     elif webhook_code == "WEBHOOK_UPDATE_ACKNOWLEDGED":
@@ -103,7 +199,7 @@ def handle_plaid_webhooks(webhook_data: dict) -> dict:
     return response
 
 
-def handle_plaid_maintenance(user_data: dict) -> None:
+def handle_plaid_maintenance(user_data: dict[str, Any]) -> None:
     """
     Handle plaid maintenance.
 
@@ -122,7 +218,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
     """
     # get the user data
     maintenance_code = user_data.get("maintenance_code")
-    details = user_data.get("details")
+    details = user_data.get("details", {})
 
     # connect to database
     engine = database.Engine(config_path="config.yml")
@@ -131,7 +227,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
     if maintenance_code == "DELETE_ITEM":
         item_info = get_item_info(access_token=details["access_token"])
         if item_info.get("item") is None:
-            logger.warning(f"{item_info.get("error_code")}")
+            logger.warning(f"{item_info.get('error_code')}")
             return
         logger.info("Deleting item")
 
@@ -158,7 +254,7 @@ def handle_plaid_maintenance(user_data: dict) -> None:
 
 def create_link_token(
     username: str, webhook: Optional[str] = None, redirect_uri: Optional[str] = None
-) -> dict:
+) -> requests.Response:
     """
     Create a link token for a user.
 
@@ -175,8 +271,8 @@ def create_link_token(
 
     Returns
     -------
-    response : json
-        The link token for the user.
+    response : requests.Response
+        The response with the link token for the user.
 
     """
     logger.info(f"Creating link token for user: `{username}`")
@@ -204,7 +300,7 @@ def create_link_token(
     return response
 
 
-def exchange_public_token(public_token: str) -> dict:
+def exchange_public_token(public_token: str) -> requests.Response:
     """
     Exchange a public token for an access token.
 
@@ -217,8 +313,8 @@ def exchange_public_token(public_token: str) -> dict:
 
     Returns
     -------
-    response : json
-        The access token for the public token.
+    response : requests.Response
+        The response with the access token for the public token.
 
     """
     data = {
@@ -263,10 +359,10 @@ def transactions_sync(access_token: str, cursor: Optional[str] = None) -> dict:
         The transactions for the item.
 
     """
-    logger.info(f"Fetching transactions for access token: `{access_token}`")
+    logger.info("Fetching transactions")
 
     # initialize dictionary
-    transactions = {
+    transactions: dict[str, Any] = {
         "accounts": [],
         "added": [],
         "modified": [],
@@ -410,7 +506,7 @@ def get_item_info(access_token: str) -> dict:
         The item for the access token.
 
     """
-    logger.debug(f"Getting item info for access token: `{access_token}`")
+    logger.debug("Getting item info")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -442,7 +538,7 @@ def get_accounts(access_token: str) -> dict:
         The accounts for the item.
 
     """
-    logger.info(f"Getting accounts for access token: `{access_token}`")
+    logger.info("Getting accounts")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -511,10 +607,7 @@ def update_item_webhook(access_token: str, webhook: str) -> dict:
         The item for the access token.
 
     """
-    logger.info(
-        f"Updating webhook for access token: `{access_token}` \n"
-        f"webhook: `{webhook}`"
-    )
+    logger.info(f"Updating webhook to `{webhook}`")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,
@@ -547,7 +640,7 @@ def remove_item(access_token: str) -> dict:
         The request for the item.
 
     """
-    logger.info(f"Removing item from serverfor access token: `{access_token}`")
+    logger.info("Removing item from server")
     data = {
         "client_id": config_helper.PLAID_CLIENT_ID,
         "secret": config_helper.PLAID_SECRET,

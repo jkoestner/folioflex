@@ -70,6 +70,10 @@ def get_heatmap(
     returns["sector"] = returns["sector"].fillna("Other")
     returns = returns[returns["market_value"] > 0]  # remove nulls/zero in market cap
 
+    # a missing return has the same color as 0, so label it
+    missing = returns[color].isna()
+    returns.loc[missing, "ticker"] += " (n/a)"
+
     fig = px.treemap(
         returns,
         path=[px.Constant("all"), "sector", "ticker"],
@@ -79,5 +83,7 @@ def get_heatmap(
         color_continuous_midpoint=0,
         hover_data={color: ":.2p"},
     )
+    if missing.all():
+        fig.update_layout(title="Returns unavailable (missing prices)")
 
     return fig

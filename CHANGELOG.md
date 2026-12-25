@@ -1,5 +1,22 @@
 # Changelog
 
+## [v1.5.3](https://github.com/jkoestner/folioflex/tree/v1.5.3)
+
+[Full Changelog](https://github.com/jkoestner/folioflex/compare/v1.5.2...v1.5.3)
+
+**Enhancements**
+- streamline the ui to cache results and cleaner look
+- tax report page for realized gains
+- tigthen security and auth on website
+- add labeled subscribed list to the subscriber page 
+
+**Documentation**
+- update packages
+
+**Bug Fixes**
+- fix kbb wrapper, which now uses seleniumbase
+- add exception handling to mailer to avoid incorrect prices
+
 ## [v1.5.2](https://github.com/jkoestner/folioflex/tree/v1.5.2)
 
 [Full Changelog](https://github.com/jkoestner/folioflex/compare/v1.5.1...v1.5.2)

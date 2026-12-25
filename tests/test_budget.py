@@ -17,7 +17,7 @@ def test_create_features(budget_model, budget_df):
     """Checks if features are created."""
     train_df = budget_df[budget_df["label"].notnull()]
     train_df = budget_model.preprocess_data(train_df)
-    features, encoders = budget_model._create_features(
+    features, _encoders = budget_model._create_features(
         description=train_df["name"],
         amount=train_df["amount"],
         institution=train_df["plaid_institution_id"],

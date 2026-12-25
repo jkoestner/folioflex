@@ -85,7 +85,7 @@ def close_windows(sb, url):
     """
     open_windows = sb.driver.window_handles
     nbr_windows = len(open_windows)
-    logger.info(f"close {nbr_windows-1} open windows")
+    logger.info(f"close {nbr_windows - 1} open windows")
     for window in open_windows:
         sb.driver.switch_to.window(window)
         nbr_windows = len(sb.driver.window_handles)

@@ -68,4 +68,6 @@ def update_error_message(search):
     """Display error message if login failed."""
     if search and "error=invalid" in search:
         return "Invalid username or password"
+    if search and "error=locked" in search:
+        return "Too many failed logins, try again in 15 minutes"
     return ""

@@ -7,10 +7,14 @@ to send in the emails.
 """
 
 import datetime
+import html
+import re
 import smtplib
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+
+import pandas as pd
 
 from folioflex.chatbot import providers
 from folioflex.portfolio import heatmap, helper, wrappers
@@ -84,6 +88,54 @@ def send_email(message, subject, email_list, image_list=None):
         return False
 
 
+def format_return(value):
+    """
+    Format a return for the email, noting when it could not be calculated.
+
+    Parameters
+    ----------
+    value : float
+        Return as a fraction, NaN when prices are missing
+
+    Returns
+    -------
+    str
+        The return as a percentage
+
+    """
+    if pd.isna(value):
+        return "unavailable (missing prices)"
+    return f"{value:.2%}"
+
+
+def linkify_urls(text):
+    """
+    Convert plain urls in text to clickable html links.
+
+    Urls that are already part of an html tag are left as is.
+
+    Parameters
+    ----------
+    text : str
+        Text that may contain urls
+
+    Returns
+    -------
+    str
+        Text with the urls wrapped in anchor tags
+
+    """
+
+    def _to_link(match):
+        url = html.escape(html.unescape(match.group(0)))
+        return f'<a href="{url}">{url}</a>'
+
+    # the last character can't be punctuation, so a url ending a sentence
+    # doesn't include the period
+    pattern = r"""(?<!["'=>])https?://[^\s<>"')\]]*[^\s<>"')\].,;:!?*]"""
+    return re.sub(pattern, _to_link, text)
+
+
 def generate_report(
     email_list,
     heatmap_market=None,
@@ -94,6 +146,7 @@ def generate_report(
     proxy=None,
     port=None,
     scraper="bee",
+    model=None,
 ):
     """
     Generate report of portfolio performance and send to email.
@@ -136,6 +189,8 @@ def generate_report(
             - portfolio
             - date (optional)
             - lookback (optional)
+            - min_balance (optional), minimum market value a position needs to
+              be listed in the gainers/losers, 10 by default
     chatbot : bool
         Whether to use the chatbot to get the query
     proxy : str (optional)
@@ -144,6 +199,9 @@ def generate_report(
         Port to use for the chatbot
     scraper : str (optional)
         Scraper to use for the chatbot, "bee" by default
+    model : str (optional)
+        Model to use for the chatbot. Defaults to `openai_model` in the gpt
+        section of the config, then to the provider's default model.
 
     Returns
     -------
@@ -160,7 +218,7 @@ def generate_report(
     message = (
         f"Below is your financial summary as of {today}."
         "<br>"
-        f"The SPY return is {spy_pct:.2%}"
+        f"The SPY return is {format_return(spy_pct)}"
         "<br>"
         "<br>"
     )
@@ -271,6 +329,7 @@ def generate_report(
         portfolio = portfolio_performance.get("portfolio")
         date = portfolio_performance.get("date", None)
         lookback = portfolio_performance.get("lookback", None)
+        min_balance = portfolio_performance.get("min_balance", 10)
 
         portfolio_summary = Portfolio(
             config_path=config_path, portfolio=portfolio
@@ -284,7 +343,10 @@ def generate_report(
 
         # gainers/losers
         nbr_of_tickers = 5
-        conditions = ~portfolio_summary.index.str.contains("Cash|benchmark|portfolio")
+        # small leftover positions are excluded, abs is used to keep short positions
+        conditions = ~portfolio_summary.index.str.contains(
+            "Cash|benchmark|portfolio"
+        ) & (portfolio_summary["market_value"].abs() >= min_balance)
         gainers = (
             portfolio_summary[conditions & (portfolio_summary["dwrr_pct"] > 0)]
             .sort_values(by="dwrr_pct", ascending=False)
@@ -303,7 +365,7 @@ def generate_report(
             "<ul>"
             f"<li>portfolio: {portfolio}</li>"
             f"<li>lookback: {lookback}</li>"
-            f"<li>return: {portfolio_pct:.2%}</li>"
+            f"<li>return: {format_return(portfolio_pct)}</li>"
             "</ul>"
             "<br>"
             "<table style='width:100%;'>"
@@ -320,19 +382,30 @@ def generate_report(
         )
 
     if chatbot:
-        chatbot = providers.GPTchat(provider="openai")
-        # get the url to scrape
-        scrape_url = "https://www.wsj.com/finance"
+        # the chatbot is optional, so a failure here should not stop the
+        # rest of the report from being sent
+        try:
+            chatbot = providers.GPTchat(provider="openai")
+            # get the url to scrape
+            scrape_url = "https://www.wsj.com/finance"
 
-        # get the query
-        response = chatbot.chat(
-            query="could you summarize this for me?",
-            scrape_url=scrape_url,
-            proxy=proxy,
-            scraper=scraper,
-            port=port,
-        )
-        response = response.replace("\n", "<br>")
+            # get the query
+            response = chatbot.chat(
+                query="could you summarize this for me?",
+                scrape_url=scrape_url,
+                proxy=proxy,
+                scraper=scraper,
+                port=port,
+                model=model,
+            )
+            response = linkify_urls(response).replace("\n", "<br>")
+        except Exception as e:
+            logger.exception("Chatbot section failed, sending report without it")
+            reason = html.escape(f"{type(e).__name__}: {e}")
+            max_reason_len = 500
+            if len(reason) > max_reason_len:
+                reason = reason[:max_reason_len] + "..."
+            response = f"Chatbot failed to generate a response: {reason}"
 
         message += f"<p>Chatbot Response</p><ul><li>{response}</li></ul>"
 

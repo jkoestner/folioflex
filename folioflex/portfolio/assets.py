@@ -140,16 +140,48 @@ def get_asset_df(
         A dataframe with the asset info.
 
     """
-    # read in the asset table
-    asset_df = engine.read_table("ffx_assets")
-    asset_df["date"] = asset_df["date"].dt.date
+    current_df, history_df = get_asset_dfs(engine, user=user, config_path=config_path)
+    return current_df if current else history_df
 
-    # filter by user
+
+def get_asset_dfs(
+    engine: database.Engine,
+    user: Optional[str] = None,
+    config_path: str = "config.yml",
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Get the current and historical asset dfs with one read of the database.
+
+    Parameters
+    ----------
+    engine : ffx engine
+        The engine to connect to the database. Used for reading the asset table.
+    user : str, optional
+        The name of the user. Used to only get assets related to the user.
+    config_path : str, optional
+        The location of the config file. Used if the user is provided.
+
+    Returns
+    -------
+    current_df : pd.DataFrame
+        The most recent value of each asset, with a total row.
+    history_df : pd.DataFrame
+        All values of each asset, with a total row.
+
+    """
+    # read in the asset table, filtered by user in the query
+    query = "SELECT date, asset, value FROM ffx_assets"
+    query_params = {}
     if user:
-        user_assets = config_helper.get_config_options(
-            config_path, "assets", "users"
-        ).get(user, None)
-        asset_df = asset_df[asset_df["asset"].isin(user_assets)]
+        user_assets = (
+            config_helper.get_config_options(config_path, "assets", "users").get(user)
+            or []
+        )
+        query += " WHERE asset = ANY(:assets)"
+        query_params["assets"] = list(user_assets)
+    with engine.engine.connect() as conn:
+        asset_df = pd.read_sql(sa.text(query), conn, params=query_params)
+    asset_df["date"] = pd.to_datetime(asset_df["date"]).dt.date
 
     # add in the checking account
     checking_value = get_checking_value(engine, user=user)
@@ -159,25 +191,29 @@ def get_asset_df(
             "asset": ["checking"],
             "value": [checking_value],
         }
-    ).dropna(axis=1, how="all")
-    asset_df = pd.concat([asset_df, checking_df], ignore_index=True)
-
-    # sort
-    asset_df = asset_df[["date", "asset", "value"]]
+    )
+    history_df = pd.concat([asset_df, checking_df], ignore_index=True)
 
     # only get the current value of the assets
-    if current:
-        asset_df = (
-            asset_df.sort_values(by="date", ascending=False)
-            .groupby("asset")
-            .first()
-            .reset_index()
-        )
+    current_df = (
+        history_df.sort_values(by="date", ascending=False)
+        .groupby("asset")
+        .first()
+        .reset_index()
+    )
 
-    asset_df = asset_df.sort_values(by="date", ascending=False)
-    asset_df.loc["total"] = asset_df.select_dtypes("number").sum()
+    # sort and total
+    current_df = _sort_and_total(current_df)
+    history_df = _sort_and_total(history_df)
 
-    return asset_df
+    return current_df, history_df
+
+
+def _sort_and_total(df: pd.DataFrame) -> pd.DataFrame:
+    """Sort by date descending and append a total row."""
+    df = df.sort_values(by="date", ascending=False)
+    df.loc["total"] = df.select_dtypes("number").sum()
+    return df
 
 
 def get_checking_value(engine: database.Engine, user: Optional[str] = None) -> float:
@@ -197,33 +233,7 @@ def get_checking_value(engine: database.Engine, user: Optional[str] = None) -> f
         The value of the checking account.
 
     """
-    # get the accounts from database
-    user_df = engine.read_table("users_table")
-    item_df = engine.read_table("items_table")
-    account_df = engine.read_table("accounts_table")
-    account_df = pd.merge(
-        account_df,
-        item_df[["id", "plaid_institution_id", "user_id"]],
-        left_on="item_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_item"],
-    )
-    account_df.drop(columns=["id_item"], inplace=True)
-
-    account_df = pd.merge(
-        account_df,
-        user_df[["id", "username"]],
-        left_on="user_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_user"],
-    )
-    account_df.drop(columns=["id_user"], inplace=True)
-    if user is not None:
-        account_df = account_df[account_df["username"] == user]
-    account_df = account_df[account_df["subtype"] == "checking"]
-    checking_value = account_df["current_balance"].sum()
+    checking_value = engine.get_account_balance("checking", username=user)
 
     return checking_value
 

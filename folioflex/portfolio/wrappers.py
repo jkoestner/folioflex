@@ -196,6 +196,36 @@ class Fred:
 
         return fred_summary
 
+    def get_series(
+        self, series_id: str, start: Optional[str] = None
+    ) -> Optional[pd.Series]:
+        """
+        Get the observations of a FRED series.
+
+        Parameters
+        ----------
+        series_id : str
+            the FRED series id, e.g. UNRATE
+        start : str (optional)
+            the first date to get - format YYYY-MM-DD
+            default is all observations
+
+        Returns
+        -------
+        series : Series
+            observations indexed by date without missing values, None when there is
+            no FRED API key
+
+        """
+        if config_helper.FRED_API is None:
+            logger.warning(
+                "No FRED API key found you can sign up free here http://research.stlouisfed.org/fred2/"
+            )
+            return None
+        fred = fredapi.Fred(api_key=config_helper.FRED_API)
+        series = fred.get_series(series_id, observation_start=start)
+        return series.dropna()
+
 
 class TradingView:
     """
@@ -270,11 +300,14 @@ class TradingView:
         headers = {"Origin": "https://us.tradingview.com"}
         response = requests.get(url, params=payload, headers=headers).json()
         calendar = pd.DataFrame(response["result"])
-        calendar["date"] = pd.to_datetime(calendar["date"]).dt.date
+        release = pd.to_datetime(calendar["date"]).dt.tz_convert("US/Eastern")
+        calendar["date"] = release.dt.date
+        calendar["time"] = release.dt.strftime("%H:%M")
         # select columns to keep
         calendar = calendar[
             [
                 "date",
+                "time",
                 "title",
                 "indicator",
                 "source",
@@ -282,6 +315,7 @@ class TradingView:
                 "actual",
                 "previous",
                 "forecast",
+                "unit",
                 "comment",
                 "importance",
                 "country",
@@ -354,7 +388,7 @@ class Web:
         d_insider = {}
         l_insider_vals = []
         for idx, insider_val in enumerate(
-            soup.findAll("td", {"class": "table__td text-center"})
+            soup.find_all("td", {"class": "table__td text-center"})
         ):
             l_insider_vals.append(insider_val.text.strip())
 
@@ -376,7 +410,7 @@ class Web:
 
         l_names = []
         # get name
-        s_names = soup.findAll("a", {"onclick": "silentTrackPI()"})
+        s_names = soup.find_all("a", {"onclick": "silentTrackPI()"})
         l_names = [s_name.text.strip() for s_name in s_names]
         df_insider["Insider"] = l_names
 
@@ -508,7 +542,7 @@ class Yahoo:
             provides news articles on ticker
 
         """
-        news = yf.Search("GNW", news_count=5).news
+        news = yf.Search(ticker, news_count=5).news
         news = pd.DataFrame(
             [
                 {
@@ -565,6 +599,49 @@ class Yahoo:
         earnings_calendar = yf.Ticker(ticker).get_earnings_dates()
         earnings_calendar = earnings_calendar.head(limit)
         return earnings_calendar
+
+    def insider_transactions(self, ticker: str) -> pd.DataFrame:
+        """
+        Get the insider transactions for ticker.
+
+        Parameters
+        ----------
+        ticker : str
+            symbol to get data for
+
+        Returns
+        -------
+        insider_transactions : DataFrame
+            provides insider transactions on ticker, newest first
+               - date
+               - insider
+               - position
+               - transaction
+               - shares
+               - value
+
+        """
+        columns = ["date", "insider", "position", "transaction", "shares", "value"]
+        insider = yf.Ticker(ticker).insider_transactions
+        if insider is None or insider.empty:
+            return pd.DataFrame(columns=columns)
+        insider = insider.rename(
+            columns={
+                "Start Date": "date",
+                "Insider": "insider",
+                "Position": "position",
+                "Text": "transaction",
+                "Shares": "shares",
+                "Value": "value",
+            }
+        )
+        # the text is empty for some transactions such as gifts and awards
+        insider["transaction"] = insider["transaction"].where(
+            insider["transaction"].astype(str).str.strip() != "",
+            insider.get("Transaction"),
+        )
+        insider["date"] = pd.to_datetime(insider["date"])
+        return insider[columns].sort_values("date", ascending=False)
 
     def fast_info(self, ticker: str) -> Dict[str, Any]:
         """
@@ -683,7 +760,8 @@ class Yahoo:
         Returns
         -------
         change_percent : float
-            the percentage change of the stock over the given number of days
+            the percentage change of the stock over the given number of days, NaN
+            when the price on the start date is missing
 
         """
         # fixing the date to the last valid stock date
@@ -700,9 +778,24 @@ class Yahoo:
 
         data = yf.download(ticker, start=start_date_str, end=end_date_str)
 
-        # Extract the close price from one year ago and the most recent price
-        start_price = data["Close"].iloc[0]
-        end_price = data["Close"].iloc[-1]
+        # yahoo can be missing days, which would compare the wrong prices
+        close = data["Close"].dropna()
+        if close.empty or close.index[0].strftime("%Y-%m-%d") != start_date_str:
+            logger.warning(
+                f"{ticker} is missing a price on {start_date_str}, percent change is "
+                "not calculated"
+            )
+            return float("nan")
+        if len(close) == 1:
+            logger.warning(
+                f"{ticker} is missing prices after {start_date_str}, percent change is "
+                "not calculated"
+            )
+            return float("nan")
+
+        # Extract the close price from the start and the most recent price
+        start_price = close.iloc[0]
+        end_price = close.iloc[-1]
 
         # Calculate the change percentage and make float
         change_percent = (end_price - start_price) / start_price
@@ -788,12 +881,15 @@ class KBB:
         self.value: Optional[int] = None
 
     def get_value(
-        self, params: Dict[str, Any], proxy: Optional[str] = None
+        self,
+        params: Dict[str, Any],
+        proxy: Optional[str] = None,
+        scraper: str = "selenium",
     ) -> Union[float, None]:
         """
         Get the value for car.
 
-        supported intents are 'trade-in-sell' and 'buy-new'
+        supported intents are 'trade-in-sell', 'buy-new', and 'buy-used'
 
         Parameters
         ----------
@@ -801,6 +897,10 @@ class KBB:
             dictionary of car parameters
         proxy : str, optional
             proxy to use for requests
+        scraper : str, optional
+            how to fetch the page: 'selenium' (default) opens the page in a
+            browser using the chatbot scraper, 'requests' uses a plain http request
+            which kbb currently blocks
 
         Returns
         -------
@@ -849,23 +949,60 @@ class KBB:
                 "x-coxauto-aka-data": f"US|VA|{params.get('zipcd')}|VA|||0|0|800|1280|Windows NT|Chrome"  # noqa: E501
             }
 
-        # get the value
-        response = requests.get(url, headers=headers, proxies=proxies, cookies=cookies)
+        # get the page
+        if scraper == "selenium":
+            # imported here so selenium is only loaded when needed
+            from folioflex.chatbot import scraper as ffx_scraper  # noqa: PLC0415
+
+            if cookies:
+                logger.warning("zipcd cookie is not applied when using selenium")
+            soup, _ = ffx_scraper.scrape_selenium(url, proxy=proxy)
+            page_text = str(soup)
+        elif scraper == "requests":
+            response = requests.get(
+                url, headers=headers, proxies=proxies, cookies=cookies
+            )
+            if response.status_code != 200:
+                logger.warning(
+                    f"kbb returned status {response.status_code}, try "
+                    f"scraper='selenium'"
+                )
+            page_text = response.text
+        else:
+            logger.warning("Only 'selenium' and 'requests' scrapers are supported")
+            return None
+
+        # get the value from the pricing range (current kbb layout), uses midpoint
+        range_low = re.search(
+            r'data-automation="ymmt-pricing-range-low">\$([\d,]+)<', page_text
+        )
+        range_high = re.search(
+            r'data-automation="ymmt-pricing-range-high">\$([\d,]+)<', page_text
+        )
+        if range_low and range_high:
+            low = int(range_low.group(1).replace(",", ""))
+            high = int(range_high.group(1).replace(",", ""))
+            value = round((low + high) / 2)
+            logger.debug(f"url: {url}")
+            logger.debug(f"value range: {low} - {high}, using midpoint {value}")
+            self.value = value
+            return value
+
+        # fallback to the legacy kbb layout
         if params["intent"] == "trade-in-sell":
-            match = re.search(r',"value":(\d+)', response.text)
+            match = re.search(r',"value":(\d+)', page_text)
         elif params["intent"] == "buy-new" or params["intent"] == "buy-used":
-            match = re.search(r'"price":(\d+)', response.text)
+            match = re.search(r'"price":(\d+)', page_text)
         else:
             logger.warning(
                 "Only 'trade-in-sell', 'buy-new', and 'buy-used' intents are supported"
             )
             return None
-        try:
+        if match:
             value = int(match.group(1))
             logger.debug(f"url: {url}")
             logger.debug(f"Trade-in value: {value}")
-        except Exception as e:
-            logger.warning(f"Error: {e}")
+        else:
             logger.warning(
                 f"value not found try different parameters and check url: {url}"
             )
@@ -947,7 +1084,9 @@ class Zillow:
                 break
 
         # log the responses
-        if response.status_code == 200:
+        if response is None:
+            logger.warning("No response was received for the home value")
+        elif response.status_code == 200:
             data = response.json().get("data", {})
             value = data.get("zestimate")
 

@@ -18,7 +18,7 @@ from dash import Input, Output, State, callback, dcc, html
 from flask_login import current_user
 
 from folioflex.dashboard.components import auth
-from folioflex.utils import custom_logger
+from folioflex.utils import config_helper, custom_logger
 
 logger = custom_logger.setup_logging(__name__)
 
@@ -144,51 +144,6 @@ app.layout = dmc.MantineProvider(
 )
 
 
-#  __        _____  ____  _  _______ ____
-#  \ \      / / _ \|  _ \| |/ / ____|  _ \
-#   \ \ /\ / / | | | |_) | ' /|  _| | |_) |
-#    \ V  V /| |_| |  _ <| . \| |___|  _ <
-#     \_/\_/  \___/|_| \_\_|\_\_____|_| \_\
-
-
-@callback(
-    Output("interval-component", "interval"),
-    [
-        Input("task-status", "children"),
-        Input("task-id", "children"),
-        Input("personal-task-status", "children"),
-        Input("personal-task-id", "children"),
-        Input("manager-task-status", "children"),
-        Input("manager-task-id", "children"),
-    ],
-)
-def toggle_interval_speed(
-    task_status,
-    task_id,
-    personal_task_status,
-    personal_task_id,
-    manager_task_status,
-    manager_task_id,
-):
-    """
-    Triggered by changes in task-id and task-status divs.
-
-    It switches the page refresh interval to fast (1 sec) if a task is running,
-    or slow (24 hours) if a task is pending or complete.
-    """
-    if (
-        (task_id != "none" and task_status in ["waiting", "PENDING"])
-        or (
-            personal_task_id != "none"
-            and personal_task_status in ["waiting", "PENDING"]
-        )
-        or (manager_task_id != "none" and manager_task_status in ["waiting", "PENDING"])
-    ):
-        return 1000
-    else:
-        return 24 * 60 * 60 * 1000
-
-
 #    ____      _ _ _                _
 #   / ___|__ _| | | |__   __ _  ___| | _____
 #  | |   / _` | | | '_ \ / _` |/ __| |/ / __|
@@ -217,10 +172,14 @@ def update_auth_status(pathname):
     try:
         if current_user.is_authenticated:
             return [
-                html.A(
-                    f"Logout ({current_user.id})",
-                    href="/logout",
-                    className="nav-link me-2",
+                html.Form(
+                    html.Button(
+                        f"Logout ({current_user.id})",
+                        type="submit",
+                        className="nav-link me-2",
+                    ),
+                    action="/logout",
+                    method="post",
                 ),
             ]
         else:
@@ -232,4 +191,5 @@ def update_auth_status(pathname):
 
 if __name__ == "__main__":
     custom_logger.set_log_level("DEBUG", module_prefix="pages")
-    app.run(debug=True, host="0.0.0.0")
+    # the debugger can run code, so it is opt in and only reachable from this machine
+    app.run(debug=config_helper.DEBUG is True, host="127.0.0.1")

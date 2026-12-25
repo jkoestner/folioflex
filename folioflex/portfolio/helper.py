@@ -6,7 +6,7 @@ module.
 
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Dict, Optional, Union
 
 import pandas as pd
@@ -22,7 +22,7 @@ def check_stock_dates(
     tx_df: Union[pd.DataFrame, str, date, datetime],
     fix: bool = False,
     warning: bool = True,
-    timezone: str = "local",
+    timezone: Union[str, tzinfo] = "local",
 ) -> Dict[Any, Any]:
     """
     Check that the transaction dates are valid.
@@ -125,7 +125,7 @@ def check_stock_dates(
 
 
 def convert_date_to_timezone(
-    date_series: pd.Series, timezone: Optional[str] = "local"
+    date_series: pd.Series, timezone: Optional[Union[str, tzinfo]] = "local"
 ) -> pd.Series:
     """
     Convert date column to a specific timezone.
@@ -148,9 +148,9 @@ def convert_date_to_timezone(
 
     if timezone == "local":
         timezone = config_helper.LOCAL_TIMEZONE
-    elif timezone is None and date_series.dt.tz:
-        converted_date = pd.to_datetime(date_series).dt.tz_localize(timezone)
-    elif date_series.dt.tz:
+
+    # dates without a timezone can't be converted, and None removes the timezone
+    if timezone is not None and date_series.dt.tz:
         converted_date = pd.to_datetime(date_series).dt.tz_convert(timezone)
     else:
         converted_date = pd.to_datetime(date_series).dt.tz_localize(timezone)

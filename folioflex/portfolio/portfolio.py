@@ -16,12 +16,17 @@ The Manager class has a number of objects, such as:
 
     There are functions in class as well:
     - get_summary : this function will provide the summary of all portfolios
+    - get_tax_report : this function will provide the realized and unrealized
+      gains of the taxable portfolios
 
 """
 
 import datetime
 import os
+from collections import deque
 from io import StringIO
+from itertools import combinations
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import numpy as np
@@ -47,6 +52,35 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
+# columns of the tax report, which has a row per tax lot
+TAX_COLUMNS = [
+    "ticker",
+    "status",
+    "term",
+    "open_date",
+    "close_date",
+    "units",
+    "proceeds",
+    "cost_basis",
+    "gain",
+]
+
+
+class SharedData:
+    """
+    Data shared between portfolios to avoid repeated reads and downloads.
+
+    The Manager creates one so its portfolios read the transaction file once and
+    download the price history of each ticker once.
+
+    """
+
+    def __init__(self) -> None:
+        self.transaction_files: Dict[tuple, pd.DataFrame] = {}
+        self.price_history: Optional[pd.DataFrame] = None
+        self.price_min_year: Optional[int] = None
+
+
 class Portfolio:
     """
     A Portfolio class used to provide analysis of a portfolio.
@@ -67,15 +101,19 @@ class Portfolio:
         the location of the config file
     portfolio : str
         the name of the portfolio to analyze
+    shared_data : SharedData (optional)
+        data shared with other portfolios, such as by the Manager
 
     """
 
     def __init__(
         self,
-        config_path: str,
+        config_path: Union[str, Path],
         portfolio: str,
+        shared_data: Optional[SharedData] = None,
     ) -> None:
         """Initialize the Portfolio class."""
+        self._shared = shared_data
         config_dict = config_helper.get_config_options(
             config_path, "investments", portfolio
         )
@@ -91,6 +129,8 @@ class Portfolio:
         self.delisted = config_dict["delisted"]
         self.benchmarks = config_dict["benchmarks"]
         self.other_fields = config_dict["other_fields"]
+        # gains in a roth account are not taxed, so it is left out of tax reports
+        self.roth = bool(config_dict.get("roth", False))
         self.transactions = self.get_transactions(
             filter_type=self.filter_type,
             filter_broker=self.filter_broker,
@@ -254,6 +294,132 @@ class Portfolio:
 
         return performance
 
+    def get_tax_report(
+        self,
+        start_date: Optional[Union[str, datetime.date]] = None,
+        end_date: Optional[Union[str, datetime.date]] = None,
+    ) -> pd.DataFrame:
+        """
+        Get the realized and unrealized gains of each tax lot.
+
+        Sales are matched to the oldest purchases first (FIFO), so the gains can
+        differ from `get_performance`, which uses the average cost.
+
+        Notes
+        -----
+        - the portfolio is treated as one account when matching lots
+        - wash sales, dividends, and interest are not included
+
+        Parameters
+        ----------
+        start_date : str or date (optional)
+            first date to include realized gains from, default is the start of the
+            year of the end date
+        end_date : str or date (optional)
+            last date to include realized gains from, and the date the unrealized
+            gains are as of, default is today
+
+        Returns
+        -------
+        tax_report : DataFrame
+            a row per tax lot
+                - ticker
+                - status, "realized" or "unrealized"
+                - term, "short" or "long" (held for more than a year)
+                - open date
+                - close date, missing when unrealized
+                - units, negative when the lot is a short position
+                - proceeds, or the market value when unrealized
+                - cost basis
+                - gain
+
+        """
+        start_date, end_date = _get_tax_dates(start_date, end_date)
+
+        transactions = self.transactions
+        transactions = transactions[
+            (transactions["ticker"] != "Cash")
+            & (transactions["type"] != "DIVIDEND")
+            & (transactions["units"].fillna(0) != 0)
+            & (transactions["date"] <= end_date)
+        ]
+        # buys are first when there are multiple transactions in a day
+        transactions = transactions.sort_values(
+            by=["ticker", "date", "units"], ascending=[True, True, False]
+        )
+
+        rows = []
+        for ticker, ticker_tx in transactions.groupby("ticker"):
+            closed_lots, open_lots = self._match_tax_lots(ticker_tx)
+            rows += [
+                {"ticker": ticker, "status": "realized", **lot}
+                for lot in closed_lots
+                if lot["close_date"] >= start_date
+            ]
+            if not open_lots:
+                continue
+
+            # value the open lots with the last price available
+            prices = self.transactions_history[
+                (self.transactions_history["ticker"] == ticker)
+                & (self.transactions_history["date"] <= end_date)
+            ].sort_values("date")
+            last_price = prices["last_price"].iloc[-1] if len(prices) else np.nan
+            rows += [
+                {
+                    "ticker": ticker,
+                    "status": "unrealized",
+                    **_create_tax_lot(lot, lot["units"], end_date, last_price),
+                    "close_date": pd.NaT,
+                }
+                for lot in open_lots
+            ]
+
+        tax_report = pd.DataFrame(rows, columns=TAX_COLUMNS)
+
+        return tax_report
+
+    def _match_tax_lots(self, ticker_tx: pd.DataFrame) -> tuple:
+        """
+        Match the transactions of a ticker into closed and open lots using FIFO.
+
+        Parameters
+        ----------
+        ticker_tx : DataFrame
+            transactions of one ticker sorted by date
+
+        Returns
+        -------
+        closed_lots : list
+            the lots that were closed
+        open_lots : list
+            the lots that are still held
+
+        """
+        # avoids leaving a lot open from rounding in the units
+        tolerance = 1e-6
+        closed_lots = []
+        open_lots: deque[dict] = deque()
+
+        for tx in ticker_tx.itertuples():
+            units = tx.units
+            price = abs(tx.cost / tx.units)
+            # close the oldest lots while the transaction is opposite to them
+            while open_lots and open_lots[0]["units"] * units < 0:
+                lot = open_lots[0]
+                closing = min(abs(lot["units"]), abs(units)) * np.sign(lot["units"])
+                closed_lots.append(_create_tax_lot(lot, closing, tx.date, price))
+                lot["units"] -= closing
+                units += closing
+                if abs(lot["units"]) < tolerance:
+                    open_lots.popleft()
+                if abs(units) < tolerance:
+                    break
+            if abs(units) >= tolerance:
+                open_lots.append({"date": tx.date, "units": units, "price": price})
+
+        return closed_lots, list(open_lots)
+
     def load_transaction_file(
         self,
         tx_file: str,
@@ -324,25 +490,7 @@ class Portfolio:
         if password is None:
             password = ""
 
-        try:
-            if username and password:
-                logger.info("using username and password")
-                response = requests.get(self.file, auth=(username, password))
-                if response.status_code == 200:
-                    data = StringIO(response.text)
-                    transactions = pd.read_csv(data, parse_dates=["date"])
-                else:
-                    raise ValueError(f"Failed to retrieve file: {response.status_code}")
-            elif self.file.endswith(".csv"):
-                transactions = pd.read_csv(self.file, parse_dates=["date"])
-            elif self.file.endswith(".xlsx"):
-                transactions = pd.read_excel(self.file, engine="openpyxl")
-            else:
-                raise ValueError(f"Unsupported file format for {self.file}")
-        except FileNotFoundError as err:
-            raise FileNotFoundError(f"File not found at {self.file}") from err
-        except Exception as err:
-            raise ValueError(f"Error loading file: {err}") from err
+        transactions = self._read_transaction_file(username, password)
 
         logger.info(f"there are {len(transactions)} transactions in file")
 
@@ -390,6 +538,52 @@ class Portfolio:
             f"after filtering and grouping there are {len(transactions)} transactions "
             "in file"
         )
+
+        return transactions
+
+    def _read_transaction_file(self, username: str, password: str) -> pd.DataFrame:
+        """
+        Read the raw transaction file, reusing the shared copy if available.
+
+        Parameters
+        ----------
+        username : str
+            username for downloading transactions
+        password : str
+            password for downloading transactions
+
+        Returns
+        -------
+        transactions : DataFrame
+            the unfiltered transactions in the file
+
+        """
+        key = (self.file, username)
+        if self._shared is not None and key in self._shared.transaction_files:
+            return self._shared.transaction_files[key].copy()
+
+        try:
+            if username and password:
+                logger.info("using username and password")
+                response = requests.get(self.file, auth=(username, password))
+                if response.status_code == 200:
+                    data = StringIO(response.text)
+                    transactions = pd.read_csv(data, parse_dates=["date"])
+                else:
+                    raise ValueError(f"Failed to retrieve file: {response.status_code}")
+            elif self.file.endswith(".csv"):
+                transactions = pd.read_csv(self.file, parse_dates=["date"])
+            elif self.file.endswith(".xlsx"):
+                transactions = pd.read_excel(self.file, engine="openpyxl")
+            else:
+                raise ValueError(f"Unsupported file format for {self.file}")
+        except FileNotFoundError as err:
+            raise FileNotFoundError(f"File not found at {self.file}") from err
+        except Exception as err:
+            raise ValueError(f"Error loading file: {err}") from err
+
+        if self._shared is not None:
+            self._shared.transaction_files[key] = transactions.copy()
 
         return transactions
 
@@ -753,8 +947,7 @@ class Portfolio:
         if self.benchmarks:
             logger.info(f"Adding {self.benchmarks} as a benchmark")
 
-        wrapper = Yahoo()
-        price_history = wrapper.stock_history(tickers=tickers, min_year=self._min_year)
+        price_history = self._stock_history(tickers=tickers)
 
         # adding fund price history
         transactions = self.transactions
@@ -838,6 +1031,66 @@ class Portfolio:
                 )
 
         return price_history
+
+    def _stock_history(self, tickers: List[str]) -> pd.DataFrame:
+        """
+        Get the stock history of tickers, reusing the shared downloads if available.
+
+        Only tickers not already downloaded are requested. The result keeps the
+        dates any of the tickers traded on, the same as a download of only them.
+
+        Parameters
+        ----------
+        tickers : list
+            symbols to get the history for
+
+        Returns
+        -------
+        price_history : DataFrame
+            the stock history
+               - ticker
+               - date
+               - last price
+               - stock splits
+
+        """
+        wrapper = Yahoo()
+        if self._shared is None:
+            return wrapper.stock_history(tickers=tickers, min_year=self._min_year)
+
+        shared = self._shared
+        if (
+            shared.price_history is None
+            or shared.price_min_year is None
+            or self._min_year < shared.price_min_year
+        ):
+            shared.price_history = wrapper.stock_history(
+                tickers=tickers, min_year=self._min_year
+            )
+            shared.price_min_year = self._min_year
+        else:
+            cached_tickers = set(shared.price_history["ticker"])
+            missing = [tick for tick in tickers if tick not in cached_tickers]
+            if missing:
+                logger.info(f"Downloading price history for {missing}")
+                missing_history = wrapper.stock_history(
+                    tickers=missing, min_year=shared.price_min_year
+                )
+                shared.price_history = pd.concat(
+                    [shared.price_history, missing_history], ignore_index=True
+                )
+            else:
+                logger.info("Using shared price history")
+
+        price_history = shared.price_history
+        price_history = price_history[
+            price_history["ticker"].isin(tickers)
+            & (price_history["date"] >= datetime.datetime(self._min_year, 1, 1))
+        ]
+        traded_dates = price_history.loc[price_history["last_price"].notna(), "date"]
+        price_history = price_history[price_history["date"].isin(traded_dates)]
+
+        return price_history.reset_index(drop=True)
 
     def _add_price_history(
         self,
@@ -1542,12 +1795,16 @@ class Portfolio:
         # makes sure that ticker had transactions both negative
         # and positive to calculate return
         dwrr_return_pct = np.nan
-        dwrr_ann_return_pct = np.nan
+        dwrr_ann_return_pct: Optional[float] = np.nan
         dwrr_div_return_pct = np.nan
-        dwrr_div_ann_return_pct = np.nan
+        dwrr_div_ann_return_pct: Optional[float] = np.nan
         mdrr_return_pct = np.nan
         mdrr_ann_return_pct = np.nan
-        if return_transactions.empty:
+        if tx_hist_df.loc[tx_hist_df["ticker"] == ticker, "return"].isna().all():
+            # `_filter_lookback` has warned if this is from missing prices
+            logger.debug(f"There are no prices to compare for {ticker}")
+
+        elif return_transactions.empty:
             logger.debug(
                 f"There were no transactions for {ticker} to calculate the return"
             )
@@ -1559,6 +1816,14 @@ class Portfolio:
             logger.debug(
                 f"The ticker {ticker} is in portfolio but has no transactions"
                 " to calculate the return"
+            )
+
+        elif return_transactions["date"].nunique() == 1:
+            # a return needs two dates, otherwise the price is compared to itself
+            logger.warning(
+                f"{ticker} only has data on"
+                f" {return_transactions['date'].iloc[0]:%Y-%m-%d}"
+                f", either opened that day or missing prices, return is not calculated"
             )
 
         elif (
@@ -1656,7 +1921,7 @@ class Portfolio:
             else:
                 mdrr_ann_return_pct = (1 + mdrr_return_pct) ** (365 / days) - 1
 
-        return_dict = {}
+        return_dict: Dict[str, Any] = {}
         return_dict["dwrr_return_pct"] = dwrr_return_pct
         return_dict["dwrr_ann_return_pct"] = dwrr_ann_return_pct
         return_dict["div_dwrr_return_pct"] = dwrr_div_return_pct
@@ -1768,6 +2033,33 @@ class Portfolio:
         start_date = max([date for date in stock_dates if date <= cal_start_date])
         lookback_df = lookback_df[lookback_df["date"] >= start_date]
 
+        # without prices on the start date there is nothing correct to compare to
+        first_date = lookback_df["date"].min()
+        has_one_date = lookback_df["date"].nunique() == 1
+        if has_one_date:
+            logger.warning(
+                f"Only {first_date:%Y-%m-%d} has prices, returns for the "
+                f"{lookback} day lookback are not calculated"
+            )
+            # the tickers to leave without a return
+            is_missing = pd.Series(True, index=lookback_df.index)
+
+        missing_tickers = set()
+        for missing_date in [start_date, end_date]:
+            tickers = self._get_missing_prices(missing_date, tx_hist_df)
+            if tickers:
+                logger.warning(
+                    f"Prices are missing on {missing_date:%Y-%m-%d} for {tickers}, "
+                    f"returns that include them for the {lookback} day lookback "
+                    "are not calculated"
+                )
+            missing_tickers.update(tickers)
+        # the portfolio return includes every ticker besides the benchmarks
+        if any("benchmark" not in ticker for ticker in missing_tickers):
+            missing_tickers.add("portfolio")
+        is_missing = lookback_df["ticker"].isin(missing_tickers)
+
+        variables = ["return"]
         if adjust_vars:
             # List of variables to modify
             variables = ["return", "unrealized", "realized", "cumulative_dividend"]
@@ -1778,14 +2070,60 @@ class Portfolio:
                 lookback_df[variable] = (
                     lookback_df.groupby("ticker")[variable]
                     .transform(
-                        lambda x: np.nan
-                        if x.dropna().empty
-                        else x - x.loc[x.last_valid_index()]
+                        lambda x: (
+                            np.nan
+                            if x.dropna().empty
+                            else x - x.loc[x.last_valid_index()]
+                        )
                     )
                     .fillna(0)
                 )
 
+        lookback_df.loc[is_missing, variables] = np.nan
+
         return lookback_df
+
+    def _get_missing_prices(
+        self, date: pd.Timestamp, tx_hist_df: pd.DataFrame
+    ) -> List[str]:
+        """
+        Get the tickers held on a date that are missing a price for that date.
+
+        The transactions history fills missing prices with the prior price, or 0 for
+        a benchmark, so the price history is used to find them.
+
+        Parameters
+        ----------
+        date : Timestamp
+            date to check
+        tx_hist_df : DataFrame
+            transactions history, used for the units held
+
+        Returns
+        -------
+        missing_tickers : list
+            tickers as named in the transactions history
+
+        """
+        # a ticker without a recent price is delisted instead of missing a day
+        recent_date = date - datetime.timedelta(days=7)
+        prices = self.price_history
+        prices = prices[
+            (prices["date"] >= recent_date)
+            & (prices["date"] <= date)
+            & prices["last_price"].notna()
+        ]
+        priced_tickers = set(prices.loc[prices["date"] == date, "ticker"])
+        missing_prices = set(prices["ticker"]) - priced_tickers
+
+        held = tx_hist_df[tx_hist_df["date"] <= date].sort_values("date")
+        held = held.groupby("ticker")["cumulative_units"].last().fillna(0)
+
+        return [
+            ticker
+            for ticker in held[held != 0].index
+            if ticker.removeprefix("benchmark-") in missing_prices
+        ]
 
 
 class Manager:
@@ -1803,7 +2141,7 @@ class Manager:
 
     def __init__(
         self,
-        config_path: str,
+        config_path: Union[str, Path],
         portfolios: Optional[List[str]] = None,
     ) -> None:
         """Initialize the Manager class."""
@@ -1814,8 +2152,12 @@ class Manager:
             ).keys()
             portfolios = [item for item in sections if item != "static"]
 
+        # portfolios share the transaction file and price downloads
+        shared_data = SharedData()
+        self.portfolio_names = list(portfolios)
         self.portfolios = [
-            Portfolio(config_path=config_path, portfolio=item) for item in portfolios
+            Portfolio(config_path=config_path, portfolio=item, shared_data=shared_data)
+            for item in portfolios
         ]
 
     def get_summary(
@@ -1856,7 +2198,10 @@ class Manager:
         )
 
         for i, lookback in enumerate(lookbacks):
-            converted_lookback = convert_lookback(lookback)
+            # None means the full history
+            converted_lookback = (
+                None if lookback is None else convert_lookback(lookback)
+            )
             pfs = []
             # getting summary of each portfolio
             for portfolio in self.portfolios:
@@ -1921,6 +2266,94 @@ class Manager:
                 )
 
         return summary_all
+
+    def get_tax_report(
+        self,
+        start_date: Optional[Union[str, datetime.date]] = None,
+        end_date: Optional[Union[str, datetime.date]] = None,
+        portfolios: Optional[List[str]] = None,
+    ) -> pd.DataFrame:
+        """
+        Get the realized and unrealized gains of the taxable portfolios.
+
+        Portfolios with `roth: True` in the config are left out.
+        See `Portfolio.get_tax_report` for how the gains are calculated.
+
+        Parameters
+        ----------
+        start_date : str or date (optional)
+            first date to include realized gains from, default is the start of the
+            year of the end date
+        end_date : str or date (optional)
+            last date to include realized gains from, and the date the unrealized
+            gains are as of, default is today
+        portfolios : list (optional)
+            the portfolios to include, default is all the taxable portfolios
+
+        Returns
+        -------
+        tax_report : DataFrame
+            a row per tax lot with the portfolio it is in
+
+        """
+        reports = []
+        for portfolio in self.portfolios:
+            if portfolio.roth:
+                logger.info(f"'{portfolio.name}' is a roth, not in the tax report")
+                continue
+            if portfolios is not None and portfolio.name not in portfolios:
+                continue
+            report = portfolio.get_tax_report(start_date=start_date, end_date=end_date)
+            report.insert(0, "portfolio", portfolio.name)
+            if not report.empty:
+                reports.append(report)
+
+        if not reports:
+            return pd.DataFrame(columns=["portfolio", *TAX_COLUMNS])
+
+        return pd.concat(reports, ignore_index=True)
+
+    def get_tax_overlaps(self, portfolios: Optional[List[str]] = None) -> List[tuple]:
+        """
+        Get the portfolios that share transactions with a portfolio being taxed.
+
+        The gains would be counted twice, or include gains of a roth, if a portfolio
+        has the same brokers as another one.
+
+        Parameters
+        ----------
+        portfolios : list (optional)
+            the portfolios in the tax report, default is all the taxable portfolios
+
+        Returns
+        -------
+        overlaps : list
+            pairs of portfolio names that share transactions
+
+        """
+        taxed = [
+            portfolio
+            for portfolio in self.portfolios
+            if not portfolio.roth
+            and (portfolios is None or portfolio.name in portfolios)
+        ]
+        roths = [portfolio for portfolio in self.portfolios if portfolio.roth]
+        pairs = [
+            *combinations(taxed, 2),
+            *((portfolio, roth) for portfolio in taxed for roth in roths),
+        ]
+
+        # no broker filter means that every broker is included
+        return [
+            (a.name, b.name)
+            for a, b in pairs
+            if a.file == b.file
+            and (
+                not a.filter_broker
+                or not b.filter_broker
+                or set(a.filter_broker) & set(b.filter_broker)
+            )
+        ]
 
     def get_view(self, view: str = "market_value") -> pd.DataFrame:
         """
@@ -2033,3 +2466,94 @@ class Manager:
         return_chart.update_yaxes(tickformat=".1%")
 
         return return_chart
+
+
+def summarize_tax_report(
+    tax_report: pd.DataFrame, by: Optional[Union[str, List[str]]] = None
+) -> pd.DataFrame:
+    """
+    Summarize the tax report into short and long term gains.
+
+    Parameters
+    ----------
+    tax_report : DataFrame
+        the lots from `get_tax_report`
+    by : str or list (optional)
+        columns to group by, default is ticker
+
+    Returns
+    -------
+    summary : DataFrame
+        a row per group
+            - realized short, long, and total
+            - unrealized short, long, and total
+
+    """
+    by = [by] if isinstance(by, str) else (by or ["ticker"])
+    summary = tax_report[by].drop_duplicates().sort_values(by).set_index(by)
+    for status in ["realized", "unrealized"]:
+        for term in ["short", "long"]:
+            lots = tax_report[
+                (tax_report["status"] == status) & (tax_report["term"] == term)
+            ]
+            gains = lots.groupby(by)["gain"].sum()
+            summary[f"{status}_{term}"] = gains.reindex(summary.index).fillna(0)
+        summary[status] = summary[f"{status}_short"] + summary[f"{status}_long"]
+
+    return summary.astype(float).reset_index()
+
+
+def _get_tax_dates(
+    start_date: Optional[Union[str, datetime.date]],
+    end_date: Optional[Union[str, datetime.date]],
+) -> tuple:
+    """Get the dates of a tax report, which defaults to the current year."""
+    end = pd.Timestamp(end_date or datetime.date.today())
+    start = pd.Timestamp(start_date or datetime.date(end.year, 1, 1))
+    if start > end:
+        raise ValueError(f"start date {start} is after end date {end}")
+
+    return start, end
+
+
+def _create_tax_lot(
+    lot: dict, units: float, close_date: pd.Timestamp, close_price: float
+) -> dict:
+    """
+    Create the tax values of closing units of a lot.
+
+    Parameters
+    ----------
+    lot : dict
+        the lot with its date, units, and price
+    units : float
+        units of the lot to close, negative when it is a short position
+    close_date : Timestamp
+        date the units are closed
+    close_price : float
+        price the units are closed at
+
+    Returns
+    -------
+    tax_lot : dict
+        the term, dates, units, proceeds, cost basis, and gain
+
+    """
+    is_short_position = units < 0
+    opened = abs(units) * lot["price"]
+    closed = abs(units) * close_price
+    # a short position is sold first and then bought, and is short term
+    proceeds, cost_basis = (opened, closed) if is_short_position else (closed, opened)
+    is_long_term = not is_short_position and close_date > (
+        lot["date"] + pd.DateOffset(years=1)
+    )
+
+    return {
+        "term": "long" if is_long_term else "short",
+        "open_date": lot["date"],
+        "close_date": close_date,
+        "units": units,
+        "proceeds": proceeds,
+        "cost_basis": cost_basis,
+        "gain": proceeds - cost_basis,
+    }

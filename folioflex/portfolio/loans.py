@@ -97,9 +97,10 @@ def get_loan_df(
 
     # filter by user
     if user:
-        user_loans = config_helper.get_config_options(
-            config_path, "loans", "users"
-        ).get(user, None)
+        user_loans = (
+            config_helper.get_config_options(config_path, "loans", "users").get(user)
+            or []
+        )
         loan_df = loan_df[loan_df["loan"].isin([*user_loans, "credit card"])]
 
     # sort and total
@@ -171,8 +172,7 @@ def get_payments_left(
     # checks
     if interest_rate >= 1:
         logger.error(
-            "The interest rate should be less than 1 and be written as "
-            "as percentage."
+            "The interest rate should be less than 1 and be written as a percentage."
         )
         return None
 
@@ -226,8 +226,7 @@ def get_payment_amount(
     # checks
     if interest_rate >= 1:
         logger.error(
-            "The interest rate should be less than 1 and be written as "
-            "as percentage."
+            "The interest rate should be less than 1 and be written as a percentage."
         )
         return None
 
@@ -237,6 +236,58 @@ def get_payment_amount(
     )
 
     return payment_amount
+
+
+def get_interest_rate(
+    current_loan: float,
+    payments_left: float,
+    payment_amount: float,
+    tolerance: float = 1e-10,
+) -> Union[float, None]:
+    """
+    Get the interest rate per payment period that pays off a loan.
+
+    Solves the payment formula for the rate with bisection, as it has no closed
+    form solution.
+
+    Parameters
+    ----------
+    current_loan : float
+        The current loan amount.
+    payments_left : float
+        The number of payments left.
+    payment_amount : float
+        The payment amount.
+    tolerance : float, optional
+        The precision of the rate.
+
+    Returns
+    -------
+    interest_rate : float
+        The interest rate per payment period, e.g. 0.005 for 6% a year paid
+        monthly. None if the payments don't cover the loan.
+
+    References
+    ----------
+    - https://brownmath.com/bsci/loan.htm
+
+    """
+    if payment_amount * payments_left < current_loan:
+        logger.error("The payments don't cover the loan, so there is no rate.")
+        return None
+    if math.isclose(payment_amount * payments_left, current_loan):
+        return 0.0
+
+    low, high = 0.0, 1.0
+    while high - low > tolerance:
+        rate = (low + high) / 2
+        payment = get_payment_amount(current_loan, payments_left, rate)
+        if payment is None or payment > payment_amount:
+            high = rate
+        else:
+            low = rate
+
+    return (low + high) / 2
 
 
 def get_interest(
@@ -273,7 +324,7 @@ def get_interest(
 
 def get_total_paid(
     current_loan: float, interest_rate: float, payments_left: float
-) -> float:
+) -> Optional[float]:
     """
     Get the total amount paid at the end of the loan.
 
@@ -289,7 +340,7 @@ def get_total_paid(
     Returns
     -------
     total_paid : float
-        The total amount paid at the end of the loan.
+        The total amount paid at the end of the loan, None if the rate is not valid.
 
     References
     ----------
@@ -301,6 +352,8 @@ def get_total_paid(
         payments_left=payments_left,
         interest_rate=interest_rate,
     )
+    if payment_amount is None:
+        return None
     total_paid = payment_amount * payments_left
 
     return total_paid
@@ -323,29 +376,6 @@ def get_credit_card_value(engine: "Engine", user: Optional[str] = None) -> float
         The value of the loan accounts.
 
     """
-    # get the accounts from database
-    user_df = engine.read_table("users_table")
-    item_df = engine.read_table("items_table")
-    account_df = engine.read_table("accounts_table")
-    account_df = pd.merge(
-        account_df,
-        item_df[["id", "plaid_institution_id", "user_id"]],
-        left_on="item_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_tmp"],
-    )
-    account_df = pd.merge(
-        account_df,
-        user_df[["id", "username"]],
-        left_on="user_id",
-        right_on="id",
-        how="left",
-        suffixes=[None, "_tmp"],
-    )
-    if user is not None:
-        account_df = account_df[account_df["username"] == user]
-    account_df = account_df[account_df["subtype"] == "credit card"]
-    loan_value = account_df["current_balance"].sum()
+    loan_value = engine.get_account_balance("credit card", username=user)
 
     return loan_value

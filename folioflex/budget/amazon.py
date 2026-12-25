@@ -4,7 +4,7 @@ import os
 import re
 import time
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 import pandas as pd
 from bs4 import BeautifulSoup as bs
@@ -18,7 +18,7 @@ logger = custom_logger.setup_logging(__name__)
 def get_amazon_tx(
     config_path: str,
     budget: str,
-    max_pages: Optional[int] = 1,
+    max_pages: int = 1,
     login: Optional[bool] = False,
     year: Optional[int] = None,
     **kwargs,
@@ -127,7 +127,7 @@ def get_amazon_tx(
                     logger.info(f"Could not click next page ({e}) — stopping.")
                     break
 
-        logger.info(f"reached last page: `{current_page-1}`")
+        logger.info(f"reached last page: `{current_page - 1}`")
         user_amazon_tx = pd.concat(page_list, ignore_index=True)
         # remove na's
         user_amazon_tx = user_amazon_tx.dropna(subset=["date"])
@@ -163,7 +163,7 @@ def extract_page_data(sb: SB) -> pd.DataFrame:
 
     # loop through the order cards
     for order_card in order_cards:
-        order_dict = {}
+        order_dict: dict[str, Any] = {}
 
         try:
             date_text = order_card.find_all(
@@ -233,7 +233,12 @@ def extract_page_data_old(sb: SB) -> pd.DataFrame:
     amounts = sb.find_elements(amount_selector)
     payment_methods = sb.find_elements(payment_selector)
 
-    order_dict = {"date": [], "order_id": [], "amount": [], "payment_method": []}
+    order_dict: dict[str, list] = {
+        "date": [],
+        "order_id": [],
+        "amount": [],
+        "payment_method": [],
+    }
 
     # loop through the data
     for date, order, amount, payment in zip(
@@ -328,7 +333,7 @@ def get_amazon_tx_old(
             sb.click(next_page)
             time.sleep(2)
             sb.wait_for_element(next_page)
-    logger.info(f"reached last page: `{current_page-1}`")
+    logger.info(f"reached last page: `{current_page - 1}`")
     website_data = pd.concat(page_list, ignore_index=True)
     website_data = website_data[
         website_data["payment_method"] != "Amazon Gift Card used"

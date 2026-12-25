@@ -212,9 +212,7 @@ class Classifier:
         institution = predicted_df["plaid_institution_id"]
 
         logger.info("creating features on the prediction dataframe")
-        features, encoders = self._create_features(
-            desription, amount, institution, components
-        )
+        features, _ = self._create_features(desription, amount, institution, components)
 
         logger.info("calculating the predictions")
         # Make a prediction

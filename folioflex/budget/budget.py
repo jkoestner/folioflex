@@ -13,6 +13,8 @@ Some methods that are included are:
 """
 
 import re
+import threading
+import time
 from typing import TYPE_CHECKING, Any, List, Optional
 
 import emoji
@@ -24,6 +26,10 @@ from folioflex.integrations.plaid import database
 from folioflex.utils import config_helper, custom_logger
 
 logger = custom_logger.setup_logging(__name__)
+
+# cache of get_transactions results: (config_path, user) -> (time, data version, df)
+_tx_cache: dict[tuple, tuple[float, int, pd.DataFrame]] = {}
+_tx_cache_lock = threading.Lock()
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
@@ -60,7 +66,10 @@ class Budget:
         self.model = self.config_dict.get("model", None)
 
     def get_transactions(
-        self, engine: Optional[Any] = None, user: Optional[str] = None
+        self,
+        engine: Optional[Any] = None,
+        user: Optional[str] = None,
+        cache_ttl: float = 0,
     ) -> pd.DataFrame:
         """
         Get the transactions for the budget.
@@ -73,6 +82,9 @@ class Budget:
             The engine to connect to the database.
         user : str, optional
             The user to get the transactions for.
+        cache_ttl : float, optional
+            Seconds a cached result can be reused for. The cache is also dropped
+            when this process writes to the database. 0 disables the cache.
 
         Returns
         -------
@@ -92,10 +104,25 @@ class Budget:
                 - label: label of transaction that is determined by user
 
         """
-        if engine is None:
-            engine = database.Engine(self.config_path)
         if user is None:
             user = self.config_dict.get("user", None)
+
+        # reuse the cached transactions if fresh and no writes since
+        cache_key = (str(self.config_path), user)
+        if cache_ttl > 0:
+            with _tx_cache_lock:
+                cached = _tx_cache.get(cache_key)
+            if (
+                cached
+                and time.monotonic() - cached[0] < cache_ttl
+                and cached[1] == database.data_version()
+            ):
+                logger.info("Getting transactions from cache.")
+                return cached[2].copy()
+
+        if engine is None:
+            engine = database.get_engine(self.config_path)
+        version = database.data_version()
         logger.info("Getting transactions.")
         # creating a dataframe of transactions that include
         # the account name, item name, and transaction name
@@ -157,7 +184,30 @@ class Budget:
             f"{len(tx_df[tx_df['pending'] == True])}"
         )
 
+        if cache_ttl > 0:
+            with _tx_cache_lock:
+                _tx_cache[cache_key] = (time.monotonic(), version, tx_df.copy())
+
         return tx_df
+
+    def get_labels(self, engine: Optional[Any] = None) -> List[str]:
+        """
+        Get the distinct labels of the budget's non-pending transactions.
+
+        Parameters
+        ----------
+        engine : SQLAlchemy engine
+            The engine to connect to the database.
+
+        Returns
+        -------
+        labels : list
+            The sorted distinct labels.
+
+        """
+        if engine is None:
+            engine = database.get_engine(self.config_path)
+        return engine.get_labels(username=self.config_dict.get("user", None))
 
     def modify_transactions(
         self, tx_df: pd.DataFrame, columns_to_zero: Optional[List[str]] = None
@@ -439,12 +489,12 @@ class Budget:
 
         # identify subscriptions
         subscriptions = []
-        for name, group in grouped_df:
-            if len(group) < min_transactions:
+        for name, name_df in grouped_df:
+            if len(name_df) < min_transactions:
                 continue
 
             # get_transactions returns newest first, so sort before diffing
-            group = group.sort_values("date")
+            group = name_df.sort_values("date")
 
             # calculating the intervals and ensure they are regular
             intervals = group["date"].diff().dropna().dt.days
@@ -914,7 +964,7 @@ class Budget:
 
         """
         if engine is None:
-            engine = database.Engine(self.config_path)
+            engine = database.get_engine(self.config_path)
         logger.info(f"Updating `{database_column}` in database.")
 
         # filter the table

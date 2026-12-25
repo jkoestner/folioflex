@@ -2,7 +2,7 @@
 
 import math
 
-from folioflex.portfolio import assets, loans
+from folioflex.portfolio import loans
 from folioflex.utils import config_helper
 
 config_path = config_helper.ROOT_PATH / "tests" / "files" / "test_config.yml"
@@ -80,3 +80,17 @@ def test_get_total_paid():
     total_paid = loans.get_total_paid(A, i, N)
     calc_total_paid = loans.get_payment_amount(A, N, i) * N
     assert total_paid == calc_total_paid
+
+
+def test_get_interest_rate():
+    """Tests get_interest_rate solves the rate get_payment_amount used."""
+    i = 6.5 / 100 / 12
+    A = 250000
+    N = 360
+    P = loans.get_payment_amount(current_loan=A, payments_left=N, interest_rate=i)
+    rate = loans.get_interest_rate(current_loan=A, payments_left=N, payment_amount=P)
+    assert math.isclose(rate, i, rel_tol=1e-6)
+    assert (
+        loans.get_interest_rate(current_loan=A, payments_left=N, payment_amount=1)
+        is None
+    )
